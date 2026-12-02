@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -439,24 +440,29 @@ def cmd_lean_check(args: argparse.Namespace) -> int:
         print("hee: Lean is not installed here (needs `lake` and lean/lakefile.toml). The Lean CI job runs this check.")
         return 0 if args.allow_missing else 1
 
+    lean_files = ("problem.lean", "proof.lean", "disproof.lean")
     targets: List[Path] = []
-    for f in args.files:
-        p = Path(f) if Path(f).is_absolute() else root / f
-        if p.is_dir():
-            targets.extend(x for x in [p / "problem.lean", p / "proof.lean", p / "disproof.lean"] if x.is_file())
-        else:
-            targets.append(p)
-    if not targets:
-        for d in problem_dirs(root):
-            targets.extend(x for x in [d / "problem.lean", d / "proof.lean", d / "disproof.lean"] if x.is_file())
-
     failures = 0
-    for path in targets:
-        if not path.name.endswith(".lean") or not path.exists():
+    for spec in args.files:
+        path = root / spec
+        if path.is_dir():
+            found = [path / name for name in lean_files if (path / name).is_file()]
+            if found:
+                targets.extend(found)
+                continue
+        elif path.name in lean_files and path.is_file():
+            targets.append(path)
             continue
-        rec = load_record(path.parent)
-        rel = path.relative_to(root)
+        print(f"[FAIL] {spec}: expected a Lean problem folder or an existing {', '.join(lean_files)}.")
+        failures += 1
+    if not args.files:
+        for d in problem_dirs(root):
+            targets.extend(d / name for name in lean_files if (d / name).is_file())
+
+    for path in targets:
+        rel = os.path.relpath(path, root)
         try:
+            rec = load_record(path.parent)
             if path.name in CLOSER_FILES:
                 info = read_closer(rec, path, run_lean=True)
                 print(f"[PASS] {rel}: proof compiles, axioms {info['lean']['axioms']}")
