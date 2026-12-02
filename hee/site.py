@@ -444,7 +444,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
 <span class="c"># propose a draft (or -f lean, -d programs)</span>
 <span class="p">$</span> hee new my-conjecture -f draft -p @you
 <span class="c"># formalize an open draft</span>
-<span class="p">$</span> hee formalize collatz-conjecture -f lean -p @you
+<span class="p">$</span> hee formalize my-conjecture -f lean -p @you
 <span class="c"># verify a proof or counterexample</span>
 <span class="p">$</span> hee check e-plus-pi-irrational proof.lean --lean</pre>
         </div>
