@@ -333,6 +333,19 @@ class LintTests(unittest.TestCase):
 
 
 class LeanLintTests(unittest.TestCase):
+    def test_lean_check_uses_only_requested_targets(self) -> None:
+        folder = "problems/e-plus-pi-irrational"
+        with mock.patch("hee.cli._find_repo_root", return_value=REPO_ROOT), \
+                mock.patch("hee.lean.lean_available", return_value=True), \
+                mock.patch("hee.lean.compile_problem") as compile_problem:
+            for spec in (folder + "/probelm.lean", folder + "/README.md", "problems/perfect-cuboid"):
+                with self.subTest(spec=spec):
+                    self.assertEqual(cli_main(["lean-check", spec]), 1)
+            compile_problem.assert_not_called()
+            self.assertEqual(cli_main(["lean-check", folder, "missing.lean"]), 1)
+            compile_problem.assert_called_once()
+            self.assertEqual(cli_main(["lean-check", folder + "/problem.lean"]), 0)
+
     def test_problem_lint(self) -> None:
         src = LEAN_FORMAL.format(ident="HEE.prob_0042")
         lean.lint_problem(src, "prob-0042", "prob-0042/problem.lean")
