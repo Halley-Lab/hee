@@ -508,6 +508,13 @@ class RepositoryTests(unittest.TestCase):
         collatz = load_record(REPO_ROOT / "problems" / "collatz-conjecture")
         self.assertEqual((collatz.fmt, collatz.tag, collatz.meta["level"], collatz.is_draft), ("draft", "classic", "2", True))
 
+    def test_docs_renders_nested_headings_and_literal_hash(self) -> None:
+        from hee.docs_site import render_markdown
+
+        _, body, _, _ = render_markdown("#### Worked proof\n\n#hashtag", "")
+        self.assertIn('<h4 id="worked-proof">Worked proof</h4>', body)
+        self.assertIn("<p>#hashtag</p>", body)
+
     def test_docs_pages_generated_and_synced(self) -> None:
         with tempfile.TemporaryDirectory() as out:
             build_static_site(REPO_ROOT, Path(out), as_of="2026-12-02T00:00:00Z")
