@@ -469,7 +469,7 @@ def cmd_lean_check(args: argparse.Namespace) -> int:
             else:
                 lean.compile_problem(rec.lean_text, rec.id)
                 msg = "statement elaborates"
-                if args.baseline and rec.fmt == "lean" and not rec.historical and not rec.closing_files():
+                if args.baseline and rec.has_lean and not rec.historical and not rec.closing_files():
                     lean.baseline_check(rec.lean_text, rec.id)
                     msg += ", survived Lean baseline"
                 print(f"[PASS] {rel}: {msg}")
