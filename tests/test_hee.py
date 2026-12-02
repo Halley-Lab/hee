@@ -968,6 +968,15 @@ class ReviewAndTriageTests(unittest.TestCase):
                                     now=parse_iso("2026-03-09T00:00:00Z"))
         self.assertEqual(later["errors"], [])
 
+    def test_lean_check_runs_baseline_for_python_restatement(self) -> None:
+        src = LEAN_FORMAL.format(ident="HEE.prob_0001")
+        target = self.repo.write("problems/prob-0001/problem.lean", src)
+        with mock.patch("hee.cli._find_repo_root", return_value=self.repo.root), \
+                mock.patch("hee.lean.lean_available", return_value=True), \
+                mock.patch("hee.lean.compile_problem"), mock.patch("hee.lean.baseline_check") as baseline:
+            self.assertEqual(cli_main(["lean-check", "--baseline", str(target)]), 0)
+            baseline.assert_called_once_with(src, "prob-0001")
+
     def test_lean_restatement_of_python_problem_needs_review(self) -> None:
         self.repo.write("problems/prob-0001/problem.lean", LEAN_FORMAL.format(ident="HEE.prob_0001"))
         verdict = self.review(author="carol")
