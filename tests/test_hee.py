@@ -520,7 +520,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual((ep.fmt, ep.tag, ep.meta["level"], ep.is_draft), ("lean", "classic", "2", False))
 
         collatz = load_record(REPO_ROOT / "problems" / "collatz-conjecture")
-        self.assertEqual((collatz.fmt, collatz.tag, collatz.meta["level"], collatz.is_draft), ("draft", "classic", "2", True))
+        self.assertEqual((collatz.fmt, collatz.tag, collatz.meta["level"], collatz.is_draft), ("lean", "classic", "2", False))
 
     def test_docs_pages_generated_and_synced(self) -> None:
         with tempfile.TemporaryDirectory() as out:
