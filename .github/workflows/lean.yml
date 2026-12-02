@@ -2,10 +2,10 @@ name: Lean
 
 on:
   pull_request:
-    paths: ["problems/**/*.lean", "lean/**", "hee/lean.py"]
+    paths: ["problems/**/*.lean", "docs/examples/**/*.lean", "lean/**", "hee/lean.py"]
   push:
     branches: [main]
-    paths: ["problems/**/*.lean", "lean/**", "hee/lean.py"]
+    paths: ["problems/**/*.lean", "docs/examples/**/*.lean", "lean/**", "hee/lean.py"]
   workflow_dispatch:
 
 permissions:
@@ -36,6 +36,8 @@ jobs:
       - name: Fetch Mathlib (prebuilt cache)
         working-directory: lean
         run: lake exe cache get
+      - name: Verify the worked examples in the contribution guide
+        run: hee lean-check docs/examples/merge-tariff docs/examples/pentagon-flip-trap
       - name: Verify Lean engine when lean/ or hee/lean.py changed
         env:
           BASE_REF: ${{ github.base_ref }}
