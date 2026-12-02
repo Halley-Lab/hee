@@ -272,7 +272,7 @@ def render_markdown(md: str, repo_url: str) -> Tuple[str, str, List[Tuple[str, s
             continue
 
         # Headings
-        hm = re.match(r"^(#{1,3})\s+(.+?)\s*$", stripped)
+        hm = re.match(r"^(#{1,6})\s+(.+?)\s*$", stripped)
         if hm:
             lvl, htext = len(hm.group(1)), hm.group(2)
             rendered = _inline(htext, repo_url)
@@ -285,7 +285,7 @@ def render_markdown(md: str, repo_url: str) -> Tuple[str, str, List[Tuple[str, s
                 out.append(f'<h2 id="{hid}">{rendered}</h2>')
             else:
                 hid = _slug(htext)
-                out.append(f'<h3 id="{hid}">{rendered}</h3>')
+                out.append(f'<h{lvl} id="{hid}">{rendered}</h{lvl}>')
             i += 1
             continue
 
@@ -341,7 +341,9 @@ def render_markdown(md: str, repo_url: str) -> Tuple[str, str, List[Tuple[str, s
             continue
 
         # Paragraph
-        pbuf: List[str] = []
+        # No block matched this line. Consume it even if it resembles a block delimiter.
+        pbuf = [stripped]
+        i += 1
         while i < n:
             cur = lines[i]
             cs = cur.strip()
