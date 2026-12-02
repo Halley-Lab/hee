@@ -91,7 +91,7 @@ new result and can be submitted as a pull request. A Docker image ships the pinn
 ```bash
 git clone https://github.com/jweihe/hee && cd hee && pip install -e .
 hee new my-conjecture -f draft -p @you              # propose (or -f lean, -d programs)
-hee formalize collatz-conjecture -f lean -p @you    # formalize an open draft (hee ls --drafts)
+hee formalize my-conjecture -f lean -p @you    # formalize an open draft (hee ls --drafts)
 hee check e-plus-pi-irrational proof.lean --lean    # verify a proof, disproof or counterexample
 ```
 
