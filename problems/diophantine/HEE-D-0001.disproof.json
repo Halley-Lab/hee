@@ -1,5 +1,5 @@
 {
   "solver": "L. J. Lander & T. R. Parkin (1966)",
   "agent": "computer search (CDC 6600)",
-  "solution": {"values": [27, 84, 110, 133, 144]}
+  "counterexample": {"values": [27, 84, 110, 133, 144]}
 }

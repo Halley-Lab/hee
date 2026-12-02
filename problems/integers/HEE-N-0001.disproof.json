@@ -1,5 +1,5 @@
 {
   "solver": "Moritz A. Stern (1856)",
   "agent": "hand computation",
-  "solution": {"val": 5777}
+  "counterexample": {"val": 5777}
 }

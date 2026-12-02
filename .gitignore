@@ -6,3 +6,5 @@ dist/
 build/
 .DS_Store
 _site/
+.hee-cache/
+lean/.lake/

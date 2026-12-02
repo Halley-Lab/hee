@@ -11,7 +11,7 @@ permissions:
 jobs:
   referee:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,12 +20,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e .
-      - name: Review the pull request (immutability, new problems, solutions, proofs)
+      - name: Static review of the pull request
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: hee review --base "origin/$BASE_REF"
-      - name: Validate every problem, solution and proof
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: hee review --base "origin/$BASE_REF" --author "$AUTHOR"
+      - name: Validate every problem and closing file
         run: hee check
       - name: Unit tests
         run: python -m unittest discover -s tests -v

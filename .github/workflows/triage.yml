@@ -1,0 +1,64 @@
+name: Triage
+
+# Runs trusted code from main only. Submitted files are fetched through the API and treated as data:
+# machine-checkable Python closings are verified and merged; everything else gets labels and an AI pre-review.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: triage-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    if: github.event.action != 'closed' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7  # base branch (main), never the pull request
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Verify, label and pre-review
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          python -m hee.triage triage --pr "$PR" | tee triage.json
+          if grep -q '"merged": true' triage.json; then gh workflow run pages.yml --ref main; fi
+
+  credit:
+    if: github.event.action == 'closed' && github.event.pull_request.merged
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Credit approving reviewers and verifiers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          python -m hee.triage credit --pr "$PR"
+          if ! git diff --quiet maintainers/credits.json; then
+            git config user.name "hee-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Credit reviewers of #$PR"
+            git push
+          fi

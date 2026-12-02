@@ -1,0 +1,49 @@
+name: Lean
+
+on:
+  pull_request:
+    paths: ["problems/lean/**", "lean/**", "hee/lean.py"]
+  push:
+    branches: [main]
+    paths: ["problems/lean/**", "lean/**", "hee/lean.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+          key: lean-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml') }}
+      - name: Fetch Mathlib (prebuilt cache)
+        working-directory: lean
+        run: lake exe cache get
+      - name: Compile changed Lean files (pull request) or all of them (main)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            FILES=$(git diff --name-only --diff-filter=A "origin/$BASE_REF...HEAD" -- 'problems/lean/*.lean')
+            if [ -z "$FILES" ]; then echo "No new Lean files."; exit 0; fi
+            hee lean-check $FILES
+          else
+            hee lean-check
+          fi

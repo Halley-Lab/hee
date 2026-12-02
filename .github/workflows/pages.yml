@@ -28,7 +28,16 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e .
-      - run: hee site --out _site
+      - uses: actions/cache@v6
+        with:
+          path: .hee-cache
+          key: hee-cache-${{ github.run_id }}
+          restore-keys: hee-cache-
+      - name: Build the site
+        env:
+          HEE_PR_TIMES: "1"  # closing times = creation time of the closing pull request
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: hee site --out _site
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

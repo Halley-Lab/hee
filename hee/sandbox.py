@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ast
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 from pathlib import Path
@@ -56,10 +56,17 @@ class Problem:
     margin_fn: Optional[Callable[[Any], Tuple[Any, Any, str]]]
     check_expr_str: str
     tree: ast.Module
+    meta: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def title(self) -> str:
         return self.statement.splitlines()[0].strip()
+
+    @property
+    def claim(self) -> str:
+        """"forall": the claim is `check(x)` for every x in the domain (closed by a counterexample).
+        "exists": the claim is that some x in the domain has `check(x)` (closed by a witness)."""
+        return self.meta.get("claim", "forall")
 
 
 # --------------------------------------------------------------------------------------------------
@@ -209,6 +216,7 @@ def load_problem(py_path: Path) -> Problem:
         raise ValueError(f"{py_path.name} must set `PROPOSER = '@github-handle'`.")
     if not historical and not re.fullmatch(r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", proposer):
         raise ValueError(f"{py_path.name}: PROPOSER must be a GitHub handle like '@octocat', got {proposer!r}.")
+    meta = read_python_meta(env, py_path.name, historical)
 
     margin_fn, expr_str = _build_margin_extractor(tree, str(py_path), env)
     return Problem(
@@ -224,7 +232,59 @@ def load_problem(py_path: Path) -> Problem:
         margin_fn=margin_fn,
         check_expr_str=expr_str,
         tree=tree,
+        meta=meta,
     )
+
+
+TAGS = ("original", "classic")
+TIERS = ("C", "B", "A", "Grand")
+CLAIMS = ("forall", "exists")
+
+
+def validate_meta(meta: Dict[str, Any], where: str) -> Dict[str, Any]:
+    """Shared checks for problem metadata, whatever the file format."""
+    tag = meta.get("tag", "original")
+    if tag not in TAGS:
+        raise ValueError(f"{where}: tag must be one of {TAGS}, got {tag!r}.")
+    meta["tag"] = tag
+    if tag == "classic" and not meta.get("historical"):
+        for key in ("source", "source_id", "tier"):
+            if not str(meta.get(key, "")).strip():
+                raise ValueError(f"{where}: classic problems must set {key.upper()} (source, source_id, tier).")
+        if meta["tier"] not in TIERS:
+            raise ValueError(f"{where}: tier must be one of {TIERS}, got {meta['tier']!r}.")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*:[A-Za-z0-9._/-]+", str(meta["source_id"])):
+            raise ValueError(f"{where}: source_id must look like 'erdos:123' or 'oeis:A000045'.")
+    if tag == "original" and meta.get("imported"):
+        raise ValueError(f"{where}: only classic problems can be IMPORTED.")
+    formalizes = meta.get("formalizes")
+    if formalizes and not ID_RE.match(str(formalizes)):
+        raise ValueError(f"{where}: FORMALIZES must be a problem ID like HEE-T-0003.")
+    return meta
+
+
+def read_python_meta(env: Dict[str, Any], where: str, historical: bool) -> Dict[str, Any]:
+    def text(key: str) -> str:
+        val = env.get(key, "")
+        if not isinstance(val, str):
+            raise ValueError(f"{where}: {key} must be a string.")
+        return val.strip()
+
+    claim = text("CLAIM") or "forall"
+    if claim not in CLAIMS:
+        raise ValueError(f"{where}: CLAIM must be 'forall' or 'exists', got {claim!r}.")
+    meta = {
+        "tag": text("TAG") or "original",
+        "agent": text("AGENT"),
+        "source": text("SOURCE"),
+        "source_id": text("SOURCE_ID"),
+        "tier": text("TIER"),
+        "claim": claim,
+        "formalizes": text("FORMALIZES"),
+        "imported": env.get("IMPORTED", False) is True,
+        "historical": historical,
+    }
+    return validate_meta(meta, where)
 
 
 def check_problem_id(problem: Problem) -> None:
@@ -271,15 +331,21 @@ def fingerprint(problem: Problem) -> str:
 # --------------------------------------------------------------------------------------------------
 
 def evaluate_solution(problem: Problem, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """A valid solution is an `x` with `domain(x) == True` and `check(x) == False`."""
+    """Does `x` close the problem?
+
+    * `CLAIM = "forall"` (default): x closes it as a counterexample if `domain(x)` and not `check(x)`.
+    * `CLAIM = "exists"`: x closes it as a witness if `domain(x)` and `check(x)`.
+    """
+    exists = problem.claim == "exists"
     obj = problem.domain_spec.from_json(payload)
     with time_limit(EVAL_TIMEOUT_S):
         in_domain = bool(problem.domain_fn(obj))
         if not in_domain:
             return {
                 "in_domain": False,
-                "holds": True,
+                "holds": False if exists else True,
                 "is_valid_solution": False,
+                "closes_as": None,
                 "complexity": obj.complexity(),
                 "detail": "Input does not satisfy domain(x).",
             }
@@ -290,14 +356,19 @@ def evaluate_solution(problem: Problem, payload: Dict[str, Any]) -> Dict[str, An
             lhs, rhs, op = problem.margin_fn(obj)
             if isinstance(lhs, (int, float)) and isinstance(rhs, (int, float)):
                 gap = float(lhs - rhs) if op in ("<=", "<") else float(rhs - lhs)
-                # Floating-point invariants need a clear margin before they count as violated.
-                if (isinstance(lhs, float) or isinstance(rhs, float)) and not holds and gap <= FLOAT_MARGIN:
-                    holds = True
+                # Floating-point invariants need a clear margin before a comparison counts as flipped.
+                if isinstance(lhs, float) or isinstance(rhs, float):
+                    if not exists and not holds and gap <= FLOAT_MARGIN:
+                        holds = True
+                    if exists and holds and gap > -FLOAT_MARGIN:
+                        holds = False
                 lhs, rhs = float(lhs), float(rhs)
+    closes = holds if exists else not holds
     return {
         "in_domain": True,
         "holds": holds,
-        "is_valid_solution": not holds,
+        "is_valid_solution": closes,
+        "closes_as": ("proof" if exists else "disproof") if closes else None,
         "complexity": obj.complexity(),
         "lhs": lhs,
         "rhs": rhs,
@@ -307,7 +378,11 @@ def evaluate_solution(problem: Problem, payload: Dict[str, Any]) -> Dict[str, An
 
 
 def validate_problem(py_path: Path) -> Dict[str, Any]:
-    """Lint the file, check its ID, and require `check` to hold on >= 10 small pre-check inputs."""
+    """Lint the file, check its ID, and make sure the claim is not settled by >= 10 small pre-check inputs.
+
+    For a "forall" claim `check` must hold on every pre-check input; for an "exists" claim no pre-check
+    input may already be a witness.
+    """
     prob = load_problem(py_path)
     if not prob.historical:
         check_problem_id(prob)
@@ -320,8 +395,10 @@ def validate_problem(py_path: Path) -> Dict[str, Any]:
         if inside:
             tested += 1
             if evaluate_solution(prob, obj.to_json())["is_valid_solution"]:
+                what = "a witness" if prob.claim == "exists" else "a counterexample"
                 raise ValueError(
-                    f"{prob.problem_id} is false on a small pre-check input ({family}): {json.dumps(obj.to_json())}"
+                    f"{prob.problem_id} is already settled by {what} among the small pre-check inputs "
+                    f"({family}): {json.dumps(obj.to_json())}"
                 )
     if tested < MIN_PRECHECK_INPUTS:
         raise ValueError(
@@ -331,52 +408,69 @@ def validate_problem(py_path: Path) -> Dict[str, Any]:
 
 
 # --------------------------------------------------------------------------------------------------
-# Solutions and proofs
+# Closing files: <ID>.disproof.json (counterexample) and <ID>.proof.json (witness)
 # --------------------------------------------------------------------------------------------------
 
 HANDLE_RE = re.compile(r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+PAYLOAD_KEYS = ("counterexample", "witness", "solution")  # "solution": legacy v0.2 files
 
 
 def extract_solution_payload(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Accept a full `<ID>.solution.json` or just the bare `x` object."""
-    if isinstance(data.get("solution"), dict):
-        return data["solution"]
+    """Accept a full closing JSON file, or just the bare `x` object."""
+    for key in PAYLOAD_KEYS:
+        if isinstance(data.get(key), dict):
+            return data[key]
     if "solver" in data:
-        raise ValueError("Solution JSON must include a 'solution' object.")
+        raise ValueError("The JSON file must hold the object under 'counterexample' (or 'witness' for exists-claims).")
     return data
 
 
-def read_solution(problem: Problem, solution_path: Path) -> Dict[str, Any]:
-    data = json.loads(solution_path.read_text(encoding="utf-8"))
-    solver = data.get("solver")
-    if not isinstance(solver, str) or not solver.strip():
-        raise ValueError(f"{solution_path.name} must set 'solver'.")
-    if not problem.historical and not HANDLE_RE.fullmatch(solver):
-        raise ValueError(f"{solution_path.name}: 'solver' must be a GitHub handle like '@octocat'.")
-    result = evaluate_solution(problem, extract_solution_payload(data))
-    if not result["is_valid_solution"]:
-        raise ValueError(f"{solution_path.name} does NOT solve {problem.problem_id}.")
-    return {"solver": solver, "agent": str(data.get("agent", "")), "solution": data["solution"], "eval": result}
-
-
-def read_proof(problem: Problem, proof_path: Path) -> Dict[str, Any]:
-    """`<ID>.proof.md` starts with a front-matter block (`prover:`, optional `agent:`) followed by the proof."""
-    text = proof_path.read_text(encoding="utf-8")
+def parse_front_matter(text: str) -> Tuple[Dict[str, str], str]:
+    """Split a Markdown/Lean-comment style `---` front-matter block (`key: value` lines) from the body."""
     meta: Dict[str, str] = {}
     body = text
     if text.startswith("---"):
         head, sep, rest = text[3:].partition("\n---")
         if sep:
-            body = rest.lstrip("-\n")
+            body = rest[rest.find("\n") + 1:] if "\n" in rest else ""
             for line in head.strip().splitlines():
-                key, _, val = line.partition(":")
-                meta[key.strip()] = val.strip().strip("\"'")
-    prover = meta.get("prover", "")
-    if not prover or (not problem.historical and not HANDLE_RE.fullmatch(prover)):
-        raise ValueError(f"{proof_path.name} must start with front matter containing `prover: @github-handle`.")
-    if len(body.strip()) < 40:
-        raise ValueError(f"{proof_path.name}: the proof body is empty.")
-    return {"solver": prover, "agent": meta.get("agent", ""), "proof": body.strip()}
+                key, colon, val = line.partition(":")
+                if colon:
+                    meta[key.strip().lower()] = val.strip().strip("\"'")
+    return meta, body
+
+
+def check_handle(value: str, field_name: str, where: str, historical: bool = False) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{where} must set '{field_name}'.")
+    if not historical and not HANDLE_RE.fullmatch(value):
+        raise ValueError(f"{where}: '{field_name}' must be a GitHub handle like '@octocat', got {value!r}.")
+    return value
+
+
+def read_solution(problem: Problem, solution_path: Path) -> Dict[str, Any]:
+    """Verify `<ID>.disproof.json` (forall-claims) or `<ID>.proof.json` (exists-claims) by machine."""
+    data = json.loads(solution_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{solution_path.name} must be a JSON object.")
+    solver = check_handle(data.get("solver", ""), "solver", solution_path.name, problem.historical)
+    name = solution_path.name
+    expected = ".proof.json" if problem.claim == "exists" else (".disproof.json", ".solution.json")
+    if not name.endswith(expected):
+        kind = "a witness in <ID>.proof.json" if problem.claim == "exists" else "a counterexample in <ID>.disproof.json"
+        raise ValueError(f"{name}: {problem.problem_id} is a {problem.claim}-claim, so it is closed by {kind}.")
+    payload = extract_solution_payload(data)
+    result = evaluate_solution(problem, payload)
+    if not result["is_valid_solution"]:
+        what = "a witness for" if problem.claim == "exists" else "a counterexample to"
+        raise ValueError(f"{name} is NOT {what} {problem.problem_id}.")
+    return {
+        "solver": solver,
+        "agent": str(data.get("agent", "")),
+        "method": str(data.get("method", "")),
+        "solution": payload,
+        "eval": result,
+    }
 
 
 # --------------------------------------------------------------------------------------------------
@@ -384,8 +478,12 @@ def read_proof(problem: Problem, proof_path: Path) -> Dict[str, Any]:
 # --------------------------------------------------------------------------------------------------
 
 def search_solution(problem: Problem, steps: int = 3000, seed: int = 7) -> Optional[Dict[str, Any]]:
-    """Simulated-annealing local search over mutations of the pre-check inputs."""
+    """Simulated-annealing local search over mutations of the pre-check inputs.
+
+    Looks for a counterexample (forall-claims) or a witness (exists-claims).
+    """
     rng = random.Random(seed)
+    sign = -1.0 if problem.claim == "exists" else 1.0
     with time_limit(EVAL_TIMEOUT_S):
         pool = [obj for _, obj in problem.domain_spec.house_gate(seed) if problem.domain_fn(obj)]
     if not pool:
@@ -393,7 +491,7 @@ def search_solution(problem: Problem, steps: int = 3000, seed: int = 7) -> Optio
 
     def score(obj: Any) -> Tuple[Dict[str, Any], float]:
         res = evaluate_solution(problem, obj.to_json())
-        return res, float(res.get("violation_gap", -1.0))
+        return res, sign * float(res.get("violation_gap", -1.0))
 
     cur = rng.choice(pool)
     res, cur_score = score(cur)

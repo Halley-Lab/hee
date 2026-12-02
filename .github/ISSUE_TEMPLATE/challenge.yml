@@ -1,0 +1,33 @@
+name: Challenge
+description: Challenge a merged problem or closing file (known result, duplicate, imprecise, unfaithful formalization, earlier reference).
+title: "Challenge <ID>: "
+labels: [challenge]
+body:
+  - type: input
+    id: problem
+    attributes:
+      label: Problem ID
+      placeholder: HEE-G-0042
+    validations:
+      required: true
+  - type: dropdown
+    id: reason
+    attributes:
+      label: Reason
+      options:
+        - Known theorem or known counterexample
+        - Duplicate or trivial variant of another problem
+        - Imprecise or ambiguous statement
+        - Unfaithful formalization (classic problem)
+        - Classic solution already in the literature (rediscovered)
+        - Wrong proof that was accepted
+        - Bug in hee itself
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: References (with page / theorem numbers), counterexamples, or a precise explanation.
+    validations:
+      required: true

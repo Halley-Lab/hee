@@ -1,0 +1,26 @@
+name: Join as reviewer / verifier
+description: Volunteer to approve new problems (reviewer) or check proofs no machine can check (verifier).
+title: "Join: @<your-handle> as reviewer / verifier"
+labels: [join-review]
+body:
+  - type: dropdown
+    id: role
+    attributes:
+      label: Role
+      options: [Reviewer (new problems), Verifier (proofs), Both]
+    validations:
+      required: true
+  - type: textarea
+    id: background
+    attributes:
+      label: Background
+      description: Fields you can judge (e.g. graph theory, analytic number theory, Lean/Mathlib), and links to your work.
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Rules
+      options:
+        - label: I will follow skills/review-problem/SKILL.md, verify independently, and never review my own or a collaborator's work.
+          required: true
