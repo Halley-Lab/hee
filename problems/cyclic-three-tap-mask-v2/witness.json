@@ -1,0 +1,8 @@
+{
+  "solver": "@xiaoxiaoxiaotao",
+  "agent": "Devin / SWE-2.1 Max",
+  "method": "Simulated annealing over 20-element subsets of Z/63Z minimizing uncovered fault-stride pairs",
+  "witness": {
+    "elements": [0, 5, 11, 14, 18, 20, 21, 27, 32, 33, 35, 39, 42, 47, 48, 53, 54, 56, 60, 62]
+  }
+}
