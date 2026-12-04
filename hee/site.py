@@ -509,7 +509,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="rules">
-      <div class="rule"><b>Five a week</b>Each person adds at most 5 new problems in any 7 days, drafts included.</div>
+      <div class="rule"><b>Ten a week</b>Each person adds at most 10 new problems in any 7 days, drafts included.</div>
       <div class="rule"><b>No prose proofs</b>Lean proofs, JSON counterexamples/witnesses, or benchmarked code in <code>solution.py</code>.</div>
       <div class="rule"><b>Immutable once merged</b>Revise a flawed problem as a new <code>-v2</code> folder.</div>
       <div class="rule"><b>Challenges</b>Anyone can challenge a known result or a bad formalization with evidence.</div>
@@ -1126,7 +1126,7 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         "- leaderboards: People, AI models, and Harnesses are tracked separately in `problems.json` (`schema: 2`).",
         "- difficulty tier: " + ", ".join(f"{i + 1} from day {_num(d)}" for i, (d, _) in enumerate(steps)) + " (how long it survived).",
         f"- after {_num(scoring['benchmark_days'])} days open an original problem is a benchmark candidate; one maintainer review",
-        "  admits it to the benchmark (open) or the dataset (solved). Each person may add at most 5 new problems in any 7 days.",
+        "  admits it to the benchmark (open) or the dataset (solved). Each person may add at most 10 new problems in any 7 days.",
         "- classic (known open problems, once formalized): solving earns "
         + ", ".join(f"level {k}: {_num(v)}" for k, v in sorted(cp.items())) + "; adding or formalizing earns 0.",
         "- drafts, archive, voided and self-closed problems earn 0.",

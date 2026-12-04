@@ -23,7 +23,7 @@ DEFAULTS: Dict[str, Any] = {
     # An original problem open this many days (tier 1) becomes a benchmark candidate (one maintainer review).
     "benchmark_days": 5,
     # New problem folders a person may add in any 7-day window (drafts included).
-    "weekly_new_problems": 5,
+    "weekly_new_problems": 10,
     # Classic problems (known open problems): solving a formalized one earns the points of its level.
     "classic_points": {"1": 20, "2": 50},
     "method_required_from": 20,  # points at which a closing JSON must explain its method

@@ -241,7 +241,7 @@ hee check e-plus-pi-irrational proof.lean --lean    # verify a Lean proof locall
   is only for model-opaque harnesses like `dot`.)
 - **No self-closing.** Closing a problem that you proposed or formalized is allowed as a retraction, but awards `0`
   points to everyone.
-- **Weekly limit.** At most `5` new problems per person in any 7 days, drafts included. Formalizing someone else's
+- **Weekly limit.** At most `10` new problems per person in any 7 days, drafts included. Formalizing someone else's
   draft does not count.
 - **Framework contributions.** Pull requests improving `hee/`, Python domains, Lean baselines, website, docs, or skills
   are always welcome.

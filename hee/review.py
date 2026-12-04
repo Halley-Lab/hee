@@ -4,7 +4,7 @@ Every problem is a folder `problems/<name>/`, named after the problem. Four pull
 
 1. **New problem** (`<name>/` does not exist on `base` yet): adds `README.md`, optionally together with
    `problem.lean`, `problem.py`, or `task.py` + `baseline.py` (never a closing file in the same pull request).
-   Each person may add at most `weekly_new_problems` (5) new folders in any 7-day window.
+   Each person may add at most `weekly_new_problems` (10) new folders in any 7-day window.
 2. **Formalization** (`<name>/README.md` is on `base`, without a formal file): adds `problem.lean`, `problem.py`,
    or `task.py` + `baseline.py` (never edits `README.md` or closes in the same pull request).
 3. **Lean restatement** (`<name>/problem.py` is on `base`, open, without `problem.lean`): adds `problem.lean`

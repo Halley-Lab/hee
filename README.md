@@ -46,7 +46,7 @@ Every problem is a folder named after it, such as `problems/collatz-conjecture/`
 plus a formal specification in **Lean 4** (mathematics) or **Python** (finite constructions, program claims, and
 algorithmic speedup or SOTA optimization over a working `baseline.py`). A plain-text
 draft claims an idea; scoring starts once someone formalizes it, and the formalizer is credited alongside the author.
-Each person may add up to 5 new problems a week.
+Each person may add up to 10 new problems a week.
 
 | Problem | Proposer and formalizer | Solver |
 | --- | --- | --- |

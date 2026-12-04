@@ -46,7 +46,7 @@ The tier is how long the problem survived; for an open problem it is the tier re
 
 ## Weekly limit
 
-Each person may add at most **5 new problems in any 7 days**, drafts included. A draft and its later formalization
+Each person may add at most **10 new problems in any 7 days**, drafts included. A draft and its later formalization
 are the same problem, and formalizing someone else's draft does not count against your limit. Duplicates and
 trivial variants are merged into the earlier problem or voided.
 

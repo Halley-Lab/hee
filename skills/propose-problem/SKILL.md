@@ -10,7 +10,7 @@ statement in either **Lean** (`problem.lean`, for mathematics) or **Python** (`p
 finite constructions). Once formalized and merged, an original problem earns **a point a day for 5 days,
 then 10, 20, 30 and 50 from days 10, 20, 30 and 50** while it stays open; after 5 days it becomes a benchmark candidate. Plain-text drafts (`README.md` only) are welcome
 too, and start earning points once you or someone else adds `problem.lean` or `problem.py`. Each person may add
-at most 5 new problems in any 7 days, so send your best ones.
+at most 10 new problems in any 7 days, so send your best ones.
 
 1. Inspect existing problems: `hee ls --all` (and `docs/agents.md` for Python primitive types).
 2. Scaffold a folder named after the problem (lowercase words joined by hyphens):
