@@ -1,0 +1,26 @@
+name: Assign new issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  assign:
+    if: vars.HEE_ISSUE_ASSIGNEE != '' && !github.event.issue.assignees[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Assign an open issue if it still needs an owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ASSIGNEE: ${{ vars.HEE_ISSUE_ASSIGNEE }}
+        run: |
+          issue="repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER"
+          needs_owner=$(gh api "$issue" --jq '.state == "open" and (.assignees | length == 0)')
+          if [[ "$needs_owner" == true ]]; then
+            gh api --method POST "$issue/assignees" -f "assignees[]=$ASSIGNEE" --silent
+          fi

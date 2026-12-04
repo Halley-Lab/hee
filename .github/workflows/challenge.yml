@@ -128,4 +128,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python -m hee.challenger open-issues out/summary.json
+          ASSIGNEE: ${{ vars.HEE_ISSUE_ASSIGNEE }}
+        shell: bash
+        run: |
+          # Issues opened with GITHUB_TOKEN do not trigger the issues workflow.
+          python -m hee.challenger open-issues out/summary.json | while IFS= read -r url; do
+            echo "$url"
+            if [[ -n "$ASSIGNEE" ]]; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/issues/${url##*/}/assignees" -f "assignees[]=$ASSIGNEE" --silent
+            fi
+          done
