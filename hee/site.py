@@ -151,12 +151,12 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   /* How it works: Propose -> Admit -> (Survive | Solve) -> Collect */
   .flow { display: grid; grid-template-columns: 1fr 44px 1fr 44px 1fr 44px 1fr; height: 340px; }
   .flow { --f-bg: color-mix(in srgb, var(--text) 4.5%, var(--bg)); --f-line: color-mix(in srgb, var(--text) 19%, var(--bg)); --f-chip: color-mix(in srgb, var(--text) 10%, var(--bg)); --f-arrow: color-mix(in srgb, var(--text) 55%, var(--bg)); }
-  /* warm stone: the steps share one tone; Collect is a shade deeper, with light shelves */
+  /* warm stone: the process steps share one tone; Benchmark and Dataset use a slightly deeper output tone */
   .t1, .t2, .t3 { --c-bg: #efede8; --c-line: #d9d5cc; --c-chip: #e1ded7; }
-  .t5 { --c-bg: #e2ded5; --c-line: #cdc8bd; --c-chip: #d2cdc3; --c-shelf: #faf9f7; --c-shelf-line: #d6d1c7; }
+  .t5 { --c-bg: #e2ded5; --c-line: #cdc8bd; --c-chip: #d2cdc3; }
   @media (prefers-color-scheme: dark) {
     .t1, .t2, .t3 { --c-bg: #21211e; --c-line: #353430; --c-chip: #302f2c; }
-    .t5 { --c-bg: #2d2c28; --c-line: #43413c; --c-chip: #3c3a36; --c-shelf: #191917; --c-shelf-line: #3a3935; }
+    .t5 { --c-bg: #2d2c28; --c-line: #43413c; --c-chip: #3c3a36; }
   }
   .fcard { position: relative; border: 1px solid var(--c-line, var(--f-line)); border-radius: 10px; background: var(--c-bg, var(--f-bg)); color: var(--text); padding: 20px 20px 18px; display: flex; flex-direction: column; justify-content: center; transition: transform .22s cubic-bezier(.2,.8,.2,1), box-shadow .22s, border-color .22s; }
   .fcard:hover { transform: translateY(-3px) scale(1.025); border-color: var(--f-arrow); box-shadow: 0 10px 28px -12px rgba(27,27,26,.22); z-index: 1; }
@@ -168,15 +168,6 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   .fpair .fhead svg.i { display: none; }
   .fpair h3 { display: flex; align-items: center; gap: 10px; }
   .fpair h3 svg.i { box-sizing: content-box; width: 14px; height: 14px; padding: 6px; border-radius: 8px; background: var(--c-chip, var(--f-chip)); color: var(--text); }
-  .fcollect { padding: 10px; display: grid; grid-template-rows: 1fr 34px 1fr; justify-content: stretch; }
-  .shelf { background: var(--c-shelf, var(--bg)); border: 1px solid var(--c-shelf-line, var(--f-line)); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; justify-content: center; transition: border-color .22s; }
-  .shelf h4 { font-family: var(--serif); font-size: 17px; font-weight: 600; color: var(--text); }
-  .shelf p { font-size: 12.5px; }
-  .fcollect:hover .shelf { border-color: var(--faint); }
-  .fmid { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 13px; }
-  .fmid .n { font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
-  .fmid b { font-family: var(--serif); font-size: 15px; font-weight: 600; }
-  .fmid .after { margin-left: auto; font-size: 12px; color: var(--faint); }
   .fhead .n { font-family: var(--mono); font-size: 12px; color: var(--faint); }
   .fcard h3 { font-family: var(--serif); font-size: 19px; font-weight: 600; letter-spacing: -0.005em; margin-bottom: 6px; }
   .fpair .fcard h3 { font-size: 17px; margin-bottom: 4px; }
@@ -194,7 +185,6 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
     .flow { grid-template-columns: 1fr; height: auto; gap: 10px; }
     .flink { display: none; }
     .fpair { grid-template-rows: auto; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .fcollect { grid-template-rows: auto auto auto; gap: 8px; }
   }
   @media (max-width: 560px) { .fpair { grid-template-columns: 1fr; } }
   .reveal { transition: opacity .5s ease, transform .5s ease, box-shadow .22s, border-color .22s; }
@@ -400,13 +390,12 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
         <div class="fcard t3 reveal"><div class="fhead"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span class="n">04</span></div><h3><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Solve</h3><p>A machine-checked proof, counterexample or faster/better solution earns the same points.</p></div>
       </div>
       <div class="flink" aria-hidden="true"><svg viewBox="0 0 44 340"><circle cx="5" cy="82" r="3"/><circle cx="5" cy="258" r="3"/><path d="M5 82 H34"/><path d="M5 258 H34"/><path class="hd" d="M31 76.5 L40 82 L31 87.5 L33.5 82 Z"/><path class="hd" d="M31 252.5 L40 258 L31 263.5 L33.5 258 Z"/></svg></div>
-      <div class="fcard fcollect t5 reveal">
-        <div class="shelf"><h4>Benchmark</h4><p>problems still open</p></div>
-        <div class="fmid"><span class="n">05</span><b>Collect</b><span class="after">after one review</span></div>
-        <div class="shelf"><h4>Dataset</h4><p>solved, with checked solutions</p></div>
+      <div class="fpair">
+        <div class="fcard t5 reveal"><div class="fhead"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span class="n">05</span></div><h3><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>Benchmark</h3><p>Open problems, reviewed once after surviving 5 days.</p></div>
+        <div class="fcard t5 reveal"><div class="fhead"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span class="n">06</span></div><h3><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>Dataset</h3><p>Solved problems with checked solutions, after one review.</p></div>
       </div>
     </div>
-    <div class="draft-note"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span><b>Only have an idea?</b> Submit it as a plain-text draft. Whoever formalizes it is credited alongside you. Each person may add up to 5 problems a week.</span></div>
+    <div class="draft-note"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span><b>Only have an idea?</b> Submit it as a plain-text draft. Whoever formalizes it is credited alongside you. Each person may add up to 10 problems a week.</span></div>
   </section>
 
   <section class="section" id="why">
