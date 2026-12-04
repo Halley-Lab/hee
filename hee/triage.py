@@ -274,6 +274,32 @@ def _apply_labels(repo: str, number: int, labels: Set[str]) -> None:
             gh("pr", "edit", str(number), "--repo", repo, "--add-label", label)
 
 
+def _request_manual_reviewers(repo: str, pr: Dict[str, Any], roster: List[str]) -> List[str]:
+    """Request up to two people, preferring the first name and rotating peers by PR number."""
+    primary, *peers = dict.fromkeys(login.lower() for login in roster)
+    number = pr["number"]
+    offset = number % len(peers) if peers else 0
+    order = [primary, *peers[offset:], *peers[:offset]]
+    endpoint = f"repos/{repo}/pulls/{number}"
+    involved = {user["login"].lower() for user in pr["requested_reviewers"]}
+    reviewed = gh("api", "--paginate", f"{endpoint}/reviews?per_page=100", "--jq",
+                  '.[] | select(.state != "PENDING") | .user.login // empty')
+    involved.update(set(reviewed.lower().split()) & set(order))
+    author = pr["user"]["login"].lower()
+    involved.discard(author)
+    slots = 2 - len(involved)
+    if slots <= 0:
+        return []
+
+    collaborators = gh("api", "--paginate", f"repos/{repo}/collaborators?per_page=100", "--jq", ".[].login")
+    available = set(collaborators.lower().split()) - involved - {author}
+    selected = [login for login in order if login in available][:slots]
+    if selected:
+        gh("api", "--method", "POST", f"{endpoint}/requested_reviewers", "--input", "-",
+           input_text=json.dumps({"reviewers": selected}))
+    return selected
+
+
 def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False) -> Dict[str, Any]:
     pr = gh_json(f"repos/{repo}/pulls/{number}")
     if pr.get("state") != "open" or pr.get("draft"):
@@ -287,6 +313,10 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False) -> 
         "pr": number, "author": author, "sha": sha, "eligible": eligible, "needs_lean": needs_lean,
         "labels": sorted(labels), "merged": False,
     }
+
+    roster = os.environ.get("HEE_PR_REVIEWERS", "").split()
+    if not eligible and roster:
+        result["requested_reviewers"] = _request_manual_reviewers(repo, pr, roster)
 
     if eligible and _checks_passed(repo, sha, needs_lean):
         try:

@@ -22,7 +22,7 @@ from hee.llm_review import render
 from hee.review import review_pull_request
 from hee.sandbox import evaluate_solution, fingerprint, load_problem, validate_problem
 from hee.site import build_static_site
-from hee.triage import _checks_passed, _classify_pr_files, verify_machine_closing
+from hee.triage import _checks_passed, _classify_pr_files, _request_manual_reviewers, verify_machine_closing
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -1071,6 +1071,31 @@ class ReviewAndTriageTests(unittest.TestCase):
         with mock.patch("hee.triage.gh_json", return_value={"check_runs": runs}):
             self.assertTrue(_checks_passed("o/r", "sha", needs_lean=False))
             self.assertFalse(_checks_passed("o/r", "sha", needs_lean=True))
+
+    def test_manual_review_requests(self) -> None:
+        roster = ["Owner", "Alice", "Bob"]
+        members = "Owner\nAlice\nBob"
+        cases = [
+            # number, author, already requested, already reviewed, eligible collaborators, new requests
+            (10, "contributor", [], "", members, ["owner", "alice"]),
+            (11, "contributor", ["Owner"], "", members, ["bob"]),
+            (11, "Bob", ["Owner"], "", members, ["alice"]),
+            (10, "Owner", [], "Owner", members, ["alice", "bob"]),
+            (11, "contributor", ["Owner"], "", "Owner\nAlice", ["alice"]),
+            (11, "contributor", ["Owner"], "ALICE", members, []),
+        ]
+        for number, author, requested, reviewed, collaborators, expected in cases:
+            with self.subTest(number=number, author=author, expected=expected):
+                pr = {"number": number, "user": {"login": author},
+                      "requested_reviewers": [{"login": name} for name in requested]}
+                with mock.patch("hee.triage.gh", side_effect=[reviewed, collaborators, ""]) as gh_call:
+                    self.assertEqual(_request_manual_reviewers("o/r", pr, roster), expected)
+                    writes = [call for call in gh_call.call_args_list if "POST" in call.args]
+                    if expected:
+                        self.assertEqual(len(writes), 1)
+                        self.assertEqual(json.loads(writes[0].kwargs["input_text"]), {"reviewers": expected})
+                    else:
+                        self.assertEqual(writes, [])
 
     def test_scaffolding_commands_require_edits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -44,6 +44,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          # First login is the default reviewer. Remaining logins share the second slot.
+          HEE_PR_REVIEWERS: ${{ vars.HEE_PR_REVIEWERS }}
         run: |
           python -m hee.triage automerge --sha "$HEAD_SHA" | tee triage.json
           if grep -q '"merged": true' triage.json; then gh workflow run pages.yml --ref main; fi
