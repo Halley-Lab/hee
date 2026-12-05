@@ -1133,6 +1133,30 @@ class ReviewAndTriageTests(unittest.TestCase):
                     else:
                         self.assertEqual(writes, [])
 
+    def test_merge_with_retry_handles_status_lag_and_reports_stderr(self) -> None:
+        from hee.triage import _merge_with_retry
+
+        err = subprocess.CalledProcessError(1, ["gh", "pr", "merge"], stderr="Required status check expected")
+        open_same = {"head": {"sha": "abc"}, "state": "open"}
+        with mock.patch("hee.triage.gh", side_effect=[err, ""]), \
+                mock.patch("hee.triage.gh_json", return_value=open_same), \
+                mock.patch("hee.triage.time.sleep") as sleeper:
+            self.assertTrue(_merge_with_retry("o/r", 48, "abc", delays=(2.0, 4.0)))
+            sleeper.assert_called_once_with(2.0)
+
+        with mock.patch("hee.triage.gh", side_effect=err), \
+                mock.patch("hee.triage.gh_json", return_value={"head": {"sha": "def"}, "state": "open"}), \
+                mock.patch("hee.triage.time.sleep") as sleeper:
+            self.assertFalse(_merge_with_retry("o/r", 48, "abc", delays=(2.0,)))
+            sleeper.assert_not_called()
+
+        with mock.patch("hee.triage.gh", side_effect=err), \
+                mock.patch("hee.triage.gh_json", return_value=open_same), \
+                mock.patch("hee.triage.time.sleep") as sleeper:
+            with self.assertRaisesRegex(RuntimeError, "Required status check expected"):
+                _merge_with_retry("o/r", 48, "abc", delays=(1.0,))
+            sleeper.assert_called_once_with(1.0)
+
     def test_scaffolding_commands_require_edits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = os.getcwd()

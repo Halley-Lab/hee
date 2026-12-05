@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from typing import Any, Dict, List, Set, Tuple
 
 from hee.arena import parse_steps, score_hours
@@ -313,6 +314,32 @@ def _approved_by_two(pr: Dict[str, Any], reviews: List[Dict[str, Any]], maintain
             and sum(item == ("APPROVED", pr["head"]["sha"]) for item in decisions.values()) >= 2)
 
 
+def _merge_with_retry(
+    repo: str, number: int, sha: str, delays: Tuple[float, ...] = (2.0, 4.0, 8.0)
+) -> bool:
+    """Squash-merge an admitted PR, retrying briefly while GitHub indexes the status check."""
+    for attempt in range(len(delays) + 1):
+        try:
+            gh(
+                "pr", "merge", str(number),
+                "--repo", repo,
+                "--squash",
+                "--delete-branch=false",
+                "--match-head-commit", sha,
+            )
+            return True
+        except subprocess.CalledProcessError as exc:
+            current = gh_json(f"repos/{repo}/pulls/{number}")
+            if current["head"]["sha"] != sha or current["state"] != "open":
+                return False
+            if attempt < len(delays):
+                time.sleep(delays[attempt])
+                continue
+            detail = (exc.stderr or exc.stdout or str(exc)).strip()
+            raise RuntimeError(f"gh pr merge #{number} failed: {detail}") from exc
+    return False
+
+
 def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, publish_gate: bool = False) -> Dict[str, Any]:
     pr = gh_json(f"repos/{repo}/pulls/{number}")
     if pr.get("state") != "open" or pr.get("draft") or pr["base"]["ref"] != "main":
@@ -353,20 +380,9 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
         gh("api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", "context=HEE admission",
            "-f", "state=" + ("success" if admitted else "pending"), "-f", f"description={reason}")
     if eligible and checks_ok and not ai_review:
-        try:
-            gh(
-                "pr", "merge", str(number),
-                "--repo", repo,
-                "--squash",
-                "--delete-branch=false",
-                "--match-head-commit", sha,
-            )
-        except subprocess.CalledProcessError:
-            current = gh_json(f"repos/{repo}/pulls/{number}")
-            if current["head"]["sha"] != sha or current["state"] != "open":
-                result["skipped"] = "pull request changed during merge"
-                return result
-            raise
+        if not _merge_with_retry(repo, number, sha):
+            result["skipped"] = "pull request changed during merge"
+            return result
         result["merged"] = True
         gh("pr", "comment", str(number), "--repo", repo, "--body", MARKER + "\n✅ Passed automated checks and merged.")
         return result
