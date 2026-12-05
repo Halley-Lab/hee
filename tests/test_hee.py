@@ -1094,19 +1094,26 @@ class ReviewAndTriageTests(unittest.TestCase):
                 self.assertIn("--paginate", api.call_args.args)
 
     def test_approval_gate_counts_current_independent_reviews(self) -> None:
-        from hee.triage import _approved_by_two
-        pr = {"user": {"login": "author"}, "head": {"sha": "head"}}
-        roster = ["@author", "@alice", "@bob", "@carol"]
-        def check(*entries):
+        from hee.triage import _approved_for_manual
+        roster = ["@owner", "@alice", "@bob"]
+        def check(author: str, *entries):
+            pr = {"user": {"login": author}, "head": {"sha": "head"}}
             reviews = [dict(id=i, user={"login": name}, state=state, commit_id=sha)
                        for i, (name, state, sha) in enumerate(entries)]
-            return _approved_by_two(pr, reviews, roster)
-        a, b = ("Alice", "APPROVED", "head"), ("bob", "APPROVED", "head")
-        self.assertTrue(check(a, b, ("bob", "COMMENTED", "head")))
-        self.assertFalse(check(a, a, ("author", "APPROVED", "head"), ("other", "APPROVED", "head")))
-        self.assertFalse(check(a, ("bob", "APPROVED", "old")))
-        self.assertFalse(check(a, b, ("bob", "DISMISSED", "head")))
-        self.assertFalse(check(a, b, ("carol", "CHANGES_REQUESTED", "head")))
+            return _approved_for_manual(pr, reviews, roster)
+        a = ("Alice", "APPROVED", "head")
+        # Regular contributor or peer maintainer needs 1 current non-author maintainer approval.
+        self.assertTrue(check("contributor", a, ("alice", "COMMENTED", "head")))
+        self.assertFalse(check("contributor", ("other", "APPROVED", "head")))
+        self.assertFalse(check("alice", ("alice", "APPROVED", "head")))
+        self.assertTrue(check("alice", ("owner", "APPROVED", "head")))
+        self.assertFalse(check("contributor", ("bob", "APPROVED", "old")))
+        self.assertFalse(check("contributor", a, ("alice", "DISMISSED", "head")))
+        self.assertFalse(check("contributor", a, ("bob", "CHANGES_REQUESTED", "head")))
+        # Primary owner (first maintainer) can merge own PRs without waiting for another approval,
+        # unless a maintainer explicitly requested changes.
+        self.assertTrue(check("Owner"))
+        self.assertFalse(check("Owner", ("alice", "CHANGES_REQUESTED", "head")))
 
     def test_manual_review_requests(self) -> None:
         roster = ["Owner", "Alice", "Bob"]
@@ -1116,7 +1123,6 @@ class ReviewAndTriageTests(unittest.TestCase):
             (10, "contributor", [], "", members, ["owner", "alice"]),
             (11, "contributor", ["Owner"], "", members, ["bob"]),
             (11, "Bob", ["Owner"], "", members, ["alice"]),
-            (10, "Owner", [], "Owner", members, ["alice", "bob"]),
             (11, "contributor", ["Owner"], "", "Owner\nAlice", ["alice"]),
             (11, "contributor", ["Owner"], "ALICE", members, []),
         ]
@@ -1132,6 +1138,11 @@ class ReviewAndTriageTests(unittest.TestCase):
                         self.assertEqual(json.loads(writes[0].kwargs["input_text"]), {"reviewers": expected})
                     else:
                         self.assertEqual(writes, [])
+        # Primary owner PRs do not auto-request peer reviewers.
+        owner_pr = {"number": 10, "user": {"login": "Owner"}, "requested_reviewers": []}
+        with mock.patch("hee.triage.gh") as gh_call:
+            self.assertEqual(_request_manual_reviewers("o/r", owner_pr, roster), [])
+            gh_call.assert_not_called()
 
     def test_merge_with_retry_handles_status_lag_and_reports_stderr(self) -> None:
         from hee.triage import _merge_with_retry

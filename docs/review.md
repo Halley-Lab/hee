@@ -35,7 +35,8 @@ A new problem, draft or formalization must pass all checks:
 These checks filter out malformed and easy problems. They do not judge whether a problem is interesting or new;
 time and the benchmark review do.
 
-Manual PRs need two distinct HEE maintainers to approve the current head commit. The author does not count.
+Manual PRs need one HEE maintainer (other than the author) to approve the current head commit; pull requests opened
+by the primary repository owner can be merged directly once machine checks pass.
 A maintainer can merge after Referee, HEE admission, and any applicable Lean verification pass.
 Drafts, ordinary Lean proposals and verified CPU solutions retain automatic admission. A classic, GPU
 submission or Lean restatement uses the manual route. Issue challenges and benchmark decisions go through a PR.
