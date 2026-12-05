@@ -20,13 +20,13 @@
     <text class="copy" x="17" y="119.2">task in Python.</text>
     <rect class="outline" x=".5" y=".5" width="224" height="139" rx="9"/>
   </g>
-  <g transform="translate(269 111)">
-    <rect class="panel" x=".5" y=".5" width="224" height="117" rx="9"/>
+  <g transform="translate(269 100)">
+    <rect class="panel" x=".5" y=".5" width="224" height="139" rx="9"/>
     <path class="green" d="M.5 9.5a9 9 0 0 1 9-9h206a9 9 0 0 1 9 9v40H.5z"/>
     <text class="heading" x="17" y="33">Admit</text>
     <text class="copy" x="17" y="76">Check the formal specification</text>
     <text class="copy" x="17" y="97.6">and run the baselines.</text>
-    <rect class="outline" x=".5" y=".5" width="224" height="117" rx="9"/>
+    <rect class="outline" x=".5" y=".5" width="224" height="139" rx="9"/>
   </g>
   <g transform="translate(538 0)">
     <rect class="panel" x=".5" y=".5" width="224" height="163" rx="9"/>
