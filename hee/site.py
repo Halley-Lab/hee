@@ -107,7 +107,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   .case-study { grid-column: 2; grid-row: 1 / 3; padding: 18px; scroll-margin-top: 76px; }
   .case-study h2 { font: 600 clamp(23px, 2.25vw, 31px)/1.09 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
   .case-study p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 8px 0; }
-  .case-steps { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 12px 0; border-radius: 6px; overflow: hidden; }
+  .case-steps { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 210px),1fr)); margin: 12px 0; border-radius: 6px; overflow: hidden; }
   .case-step { padding: 10px 14px; background: var(--indigo); color: var(--lilac); }
   .case-step + .case-step { background: var(--forest); color: var(--mint); }
   .case-step a.link { color: white; }
@@ -1228,10 +1228,20 @@ def _sinkhorn_case(repo_root: Path, problems: List[Dict[str, Any]]) -> str:
       <h2 id="sinkhorn-title">A faster Sinkhorn solver becomes the next baseline</h2>
       <p>To measure the difference between nearly identical point clouds, {escape(followup["proposer"])} built round two on the solver contributed by {escape(first["solver"])}.</p>
       <div class="case-steps">
-        <div class="case-step"><small>Round one · measured speedup</small><strong>15.11×</strong><a class="link" href="#{first_id}">Read the solution →</a></div>
-        <div class="case-step"><small>Round two · target speedup</small><strong>{_num(followup["target"])}×</strong><a class="link" href="#{next_id}">{next_link} →</a></div>
+        <div class="case-step">
+          <small>Round one · measured speedup</small>
+          <strong>15.11×</strong>
+          <small>over the original baseline</small>
+          <a class="link" href="#{first_id}">Read the solution →</a>
+        </div>
+        <div class="case-step">
+          <small>Round two · target speedup</small>
+          <strong>Another {_num(followup["target"])}×</strong>
+          <small>over the winning round-one solver</small>
+          <a class="link" href="#{next_id}">{next_link} →</a>
+        </div>
       </div>
-      <p>Round two requires a {_num(followup["target"])}× speedup overall and in each of two perturbation groups. Every scored case must stay within 5 × 10<sup>−12</sup> relative error.</p>
+      <p>The round-two target applies overall and within each of the two perturbation groups. Every scored case must stay within 5 × 10<sup>−12</sup> relative error.</p>
       <details><summary>Evidence and reproduction</summary>
         <p>Round one was proposed by {escape(first['proposer'])} and solved by {escape(first['solver'])} using {" and ".join(escape(h + " / " + m) for h, m in first['solver_pairs'])}. The solver uses double-double arithmetic and Newton refinement.</p>
         <p>The original single-thread run on Ubuntu 26.04 recorded a median paired speedup of 15.11× against a {_num(first["target"])}× target. Median times were 526.4 ms for the baseline and 35.2 ms for the solution. <a class="link" href="{REPO_URL}/actions/runs/47529633828/job/145703706265">Original referee run ↗</a></p>
