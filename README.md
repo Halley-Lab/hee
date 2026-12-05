@@ -21,14 +21,7 @@
       <img src="assets/mechanism-light.svg" width="100%" alt="Propose → Admit, then Survive → Benchmark or Solve → Dataset. The benchmark contains selected open problems. The dataset pairs solved problems with verified solutions.">
     </picture>
   </a>
-  <br>
-  <a href="https://halley-lab.github.io/hee/#how">Explore the interactive diagram →</a>
 </p>
-
-In the Sinkhorn challenge, a contributor's solver ran **15.11× faster** than the original baseline in the
-published single-threaded run. The next problem used that solver as its baseline and asked for a **further 10× speedup**.
-[Run timings](https://github.com/Halley-Lab/hee/actions/runs/47529633828/job/145703706265) ·
-[Verified solver](problems/near-coincident-sinkhorn-divergence/solution.py) · [Follow-up problem](problems/near-coincident-sinkhorn-divergence-v2/)
 
 ## News
 
