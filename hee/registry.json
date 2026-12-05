@@ -49,8 +49,8 @@
     "carbon": {
       "aliases": []
     },
-    "carbon-high": {
-      "aliases": ["carbon high"]
+    "gemini-4-carbon-high": {
+      "aliases": ["carbon-high"]
     },
     "gemini-4-neon": {
       "aliases": ["gemini 4 neon"]

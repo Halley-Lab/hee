@@ -3,4 +3,5 @@
 - [ ] `hee check` passes
 - [ ] `hee review --base origin/main --author <your-login>` passes
 - [ ] Python / optimize problems: `hee run <ID>` verifies the baseline
-- [ ] Attribution declared with separate `harness` + `model` (`HARNESS` / `MODEL` in Python; canonical slugs from `hee/registry.json`, e.g. `codex` + `gpt-5.5`) or `agent: human` (`AGENT = "human"` if zero AI)
+- [ ] Each AI role declares its harness, model and reasoning effort (or a documented exemption). Pure human work declares `agent: human`.
+- For multiple models, identify the primary model when known. Include the reproducible run parameters you can share. [Format and examples](https://halley-lab.github.io/hee/docs/#model-run-disclosure)

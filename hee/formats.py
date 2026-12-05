@@ -41,7 +41,7 @@ from hee.optimize import (
     read_optimize_closer,
     validate_optimize_problem,
 )
-from hee.registry import Attribution, check_attribution, read_attribution
+from hee.registry import IDENTITY_FIELDS, Attribution, attribution_fields, check_attribution, read_attribution
 from hee.sandbox import (
     HANDLE_RE,
     ID_RE,
@@ -117,8 +117,8 @@ class Record:
     lean_text: str = ""  # problem.lean: the statement itself, or a Lean restatement of a Python problem
     proposer_attr: Optional[Attribution] = None
     formalizer_attr: Optional[Attribution] = None
-    proposer_raw_fields: Dict[str, str] = field(default_factory=dict)
-    formalizer_raw_fields: Dict[str, str] = field(default_factory=dict)
+    proposer_raw_fields: Dict[str, Any] = field(default_factory=dict)
+    formalizer_raw_fields: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def proposer_harnesses(self) -> Tuple[str, ...]:
@@ -195,16 +195,19 @@ def _bool(val: str) -> bool:
     return str(val).strip().lower() in ("true", "yes", "1")
 
 
-def _attr_fields(src: Dict[str, Any]) -> Dict[str, str]:
-    out: Dict[str, str] = {}
-    for k in ("harness", "model", "agent"):
-        v = src.get(k, "")
-        if isinstance(v, str) and v.strip():
-            out[k] = v.strip()
-    return out
+def _formalizer_fields(source: Dict[str, Any], proposer_fields: Dict[str, Any], same_person: bool) -> Dict[str, Any]:
+    fields = attribution_fields(source)
+    if same_person and not any(k in fields for k in (*IDENTITY_FIELDS, "runs")):
+        # Only the identity may be inherited. A new formalization is a separate run.
+        if "runs" in proposer_fields:
+            attr = read_attribution(proposer_fields)
+            fields.update(harness=", ".join(attr.harnesses), model=", ".join(attr.models))
+        else:
+            fields.update({k: proposer_fields[k] for k in IDENTITY_FIELDS if k in proposer_fields})
+    return fields
 
 
-def _resolve_attr(fields: Dict[str, str], historical: bool) -> Attribution:
+def _resolve_attr(fields: Dict[str, Any], historical: bool) -> Attribution:
     if historical:
         try:
             return read_attribution(fields)
@@ -246,7 +249,7 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
     )
     meta["runtime"] = runtime
     proposer = check_handle(raw.get("proposer", ""), "proposer", f"{pid}/{README_FILE}", historical)
-    p_raw = _attr_fields(raw)
+    p_raw = attribution_fields(raw)
     if not p_raw and meta["tag"] == "classic" and not historical:
         p_raw = {"agent": "human"}
     p_attr = _resolve_attr(p_raw, historical)
@@ -276,9 +279,7 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
     ftext = fpath.read_text(encoding="utf-8")
     if fpath.name == TASK_FILE:
         spec = load_optimize_spec(pdir, pid, default_formalizer=proposer, runtime=runtime, historical=historical)
-        f_raw = _attr_fields({"harness": spec.harness, "model": spec.model, "agent": spec.agent})
-        if not f_raw and spec.formalizer.lower() == proposer.lower():
-            f_raw = dict(p_raw)
+        f_raw = _formalizer_fields(spec.attribution_fields, p_raw, spec.formalizer.lower() == proposer.lower())
         f_attr = _resolve_attr(f_raw, historical) if f_raw else Attribution(human=False)
         fagent = f_attr.legacy or f_attr.display()
         meta = dict(meta, claim=spec.mode, target=spec.target, runtime=spec.runtime)
@@ -297,9 +298,7 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
         fmeta = lean.parse_header(ftext)
         formalizer = fmeta.get("formalizer") or fmeta.get("proposer") or proposer
         check_handle(formalizer, "formalizer", f"{pid}/problem.lean", historical)
-        f_raw = _attr_fields(fmeta)
-        if not f_raw and formalizer.lower() == proposer.lower():
-            f_raw = dict(p_raw)
+        f_raw = _formalizer_fields(fmeta, p_raw, formalizer.lower() == proposer.lower())
         f_attr = _resolve_attr(f_raw, historical) if f_raw else Attribution(human=False)
         fagent = f_attr.legacy or f_attr.display()
         return Record(
@@ -314,9 +313,7 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
         fpath, problem_id=pid, statement_override=statement, default_formalizer=proposer, historical_override=historical
     )
     meta = dict(meta, claim=prob.claim)
-    f_raw = _attr_fields(prob.meta)
-    if not f_raw and prob.formalizer.lower() == proposer.lower():
-        f_raw = dict(p_raw)
+    f_raw = _formalizer_fields(prob.meta, p_raw, prob.formalizer.lower() == proposer.lower())
     f_attr = _resolve_attr(f_raw, historical) if f_raw else Attribution(human=False)
     fagent = f_attr.legacy or f_attr.display()
     return Record(
@@ -410,7 +407,7 @@ def read_closer(rec: Record, path: Path, run_lean: bool = False, run_bench: bool
         info["lean"] = lean.compile_check(rec.lean_text, src, rec.id, outcome)
     solver = raw.get("solver") or raw.get("prover", "")
     check_handle(solver, "solver", f"{rec.id}/{path.name}", rec.historical)
-    raw_attr = _attr_fields(raw)
+    raw_attr = attribution_fields(raw)
     attr, _ = check_attribution(raw_attr, f"{rec.id}/{path.name}", rec.historical)
     info.update(
         solver=solver,

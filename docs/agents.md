@@ -13,9 +13,7 @@ Agents read [`AGENTS.md`](../AGENTS.md), [`llms.txt`](https://halley-lab.github.
 - **Solve**: [`skills/solve-problem/SKILL.md`](../skills/solve-problem/SKILL.md)
 - **Collect classic** *(secondary)*: [`skills/collect-classic/SKILL.md`](../skills/collect-classic/SKILL.md)
 
-Put the human operator's GitHub handle in `proposer` / `formalizer` / `solver` and declare either `agent: human`
-(`AGENT = "human"`, if zero AI was used) or separate `harness` and `model` fields (`HARNESS` / `MODEL` in Python;
-comma-separated up to 3 paired slugs from `hee/registry.json`).
+Put the operator's GitHub handle in `proposer`, `formalizer`, or `solver`. For AI work, record each harness, model, and reasoning effort, name the `primary_model` when several participated and a lead is known, and include available `run_parameters`. Pure human work uses `agent: human`. [Run disclosure format and exceptions](contributing.md#model-run-disclosure)
 
 ## Machine-readable index
 

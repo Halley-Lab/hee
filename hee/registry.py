@@ -14,7 +14,7 @@ Two valid submission forms:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -23,6 +23,12 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,47}$")
 RESERVED_MODELS = ("none", "undisclosed")
+IDENTITY_FIELDS = ("harness", "model", "agent")
+RUN_FIELDS = ("reasoning_effort", "primary_model", "run_parameters")
+ATTRIBUTION_FIELDS = (*IDENTITY_FIELDS, *RUN_FIELDS, "runs")
+ATTRIBUTION_SCHEMA = 1
+
+
 _QUALIFIER_RE = re.compile(
     r"\s*\((?:ai[- ]assisted|human[- ](?:assisted|guided)|assisted|hee challenger[^)]*)\)\s*$",
     re.IGNORECASE,
@@ -32,9 +38,30 @@ _HUMAN_TOKENS = {"human", "pure human", "hand computation"}
 _BAD_VALUES = {"", "?", "tbd", "n/a", "none", "null", "unknown", "model or human"}
 
 FORMS_HINT = (
-    "use either 'agent: human' (if no AI was used) or separate 'harness' and 'model' fields "
+    "use either 'agent: human' (if no AI was used) or report each AI harness/model pair in 'runs' or separate fields "
     "(e.g. harness: \"codex\", model: \"gpt-5.5\"; or HARNESS = \"codex\", MODEL = \"gpt-5.5\")"
 )
+
+
+def attribution_fields(source: Mapping[str, Any], *, python: bool = False) -> Dict[str, Any]:
+    fields = {}
+    for key in ATTRIBUTION_FIELDS:
+        value = source.get(key.upper() if python else key)
+        if value not in ("", None):
+            fields[key] = value
+    return fields
+
+
+def json_header_value(key: str, value: str, comment: str) -> Optional[str]:
+    """Keep comment markers inside inline JSON strings in Markdown and Lean headers."""
+    raw = value.lstrip()
+    if key not in ("runs", "run_parameters") or not raw.startswith(("[", "{")):
+        return None
+    try:
+        _, end = json.JSONDecoder().raw_decode(raw)
+    except ValueError:
+        return raw  # Attribution validation reports malformed JSON with its field name.
+    return raw[:end] if raw[end:].lstrip().startswith(comment) else raw.strip()
 
 
 def model_key(name: str) -> str:
@@ -117,6 +144,25 @@ class Attribution:
     harnesses: Tuple[str, ...] = ()
     models: Tuple[str, ...] = ()
     legacy: str = ""
+    reasoning_efforts: Tuple[Optional[str], ...] = ()
+    primary_model: str = ""
+    run_parameters: Tuple[Dict[str, Any], ...] = ()
+
+    def run_disclosure(self) -> Dict[str, Any]:
+        slots = []
+        for index, (harness, model) in enumerate(self.pairs):
+            effort = self.reasoning_efforts[index] if self.reasoning_efforts else None
+            if effort:
+                status = "unavailable" if effort == "unavailable" else "reported"
+            elif is_model_opaque_harness(harness) or is_non_llm_harness(harness):
+                status = "exempt"
+            else:
+                status = "not_reported"
+            slot = {"harness": harness, "model": model, "reasoning_effort": effort, "effort_status": status}
+            if self.run_parameters and self.run_parameters[index]:
+                slot["run_parameters"] = self.run_parameters[index]
+            slots.append(slot)
+        return {"human": self.human, "runs": slots, "primary_model": self.primary_model or None}
 
     @property
     def pairs(self) -> Tuple[Tuple[str, str], ...]:
@@ -256,8 +302,84 @@ def _split_csv(raw: str) -> List[str]:
     return [p.strip() for p in raw.split(",")]
 
 
+def _expand_runs(fields: Mapping[str, Any], where: str) -> Mapping[str, Any]:
+    raw = _get_ci(fields, "runs")
+    if raw == "":
+        return fields
+    if any(_get_ci(fields, k) != "" for k in (*IDENTITY_FIELDS, "reasoning_effort", "run_parameters")):
+        raise ValueError(f"{where}: put harness, model, reasoning_effort and run_parameters inside runs.")
+    try:
+        runs = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError as exc:
+        raise ValueError(f"{where}: runs must be a JSON array: {exc}") from exc
+    if not isinstance(runs, list) or not 1 <= len(runs) <= 3:
+        raise ValueError(f"{where}: runs must contain one to three harness/model entries.")
+    allowed = {"harness", "model", "reasoning_effort", "run_parameters"}
+    for r in runs:
+        if not isinstance(r, dict) or set(r) - allowed:
+            raise ValueError(f"{where}: invalid run fields. Put additional settings in run_parameters.")
+        for k in ("harness", "model"):
+            if not isinstance(r.get(k), str) or not r[k].strip() or "," in r[k]:
+                raise ValueError(f"{where}: each run needs one {k}.")
+        if "reasoning_effort" in r and (not isinstance(r["reasoning_effort"], str) or
+                                      not r["reasoning_effort"].strip() or "," in r["reasoning_effort"]):
+            raise ValueError(f"{where}: each run's reasoning_effort must be a single setting.")
+        if "run_parameters" in r and not isinstance(r["run_parameters"], dict):
+            raise ValueError(f"{where}: each run's run_parameters must be an object.")
+    expanded = {k: ", ".join(r[k] for r in runs) for k in ("harness", "model")}
+    expanded["primary_model"] = _get_ci(fields, "primary_model")
+    expanded["reasoning_effort"] = ",".join(r.get("reasoning_effort", "") for r in runs)
+    if any("run_parameters" in r for r in runs):
+        expanded["run_parameters"] = [r.get("run_parameters", {}) for r in runs]
+    return expanded
+
+
+def _with_run_settings(attr: Attribution, fields: Mapping[str, Any], where: str, required: bool) -> Attribution:
+    effort = _check_line_field(_get_ci(fields, "reasoning_effort"), "reasoning_effort", where)
+    primary = _check_line_field(_get_ci(fields, "primary_model"), "primary_model", where)
+    params = _get_ci(fields, "run_parameters")
+    n = len(attr.pairs)
+    if not n:
+        if effort or primary or params != "":
+            raise ValueError(f"{where}: run settings require an AI attribution.")
+        return attr
+
+    efforts = _split_csv(effort.lower()) if effort else []
+    if efforts and len(efforts) != n:
+        raise ValueError(f"{where}: reasoning_effort needs one value per harness/model pair, in the same order.")
+    for i, (harness, model) in enumerate(attr.pairs):
+        if not efforts or not efforts[i]:
+            if required and not is_model_opaque_harness(harness) and not is_non_llm_harness(harness):
+                raise ValueError(f"{where}: reasoning_effort is required for {harness}/{model}. "
+                                 "Report the selected setting or 'unavailable' if the tool does not expose it.")
+        elif not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", efforts[i]) or efforts[i] in {"unknown", "todo", "tbd"}:
+            raise ValueError(f"{where}: invalid reasoning_effort {efforts[i]!r}. Use the actual setting or 'unavailable'.")
+
+    if primary:
+        primary, _ = canonical("model", primary)
+        if primary not in attr.scored_models:
+            raise ValueError(f"{where}: primary_model must name a disclosed model in this contribution.")
+
+    configs = []
+    if params != "":
+        try:
+            data = json.loads(params) if isinstance(params, str) else params
+            configs = [data] if isinstance(data, dict) else data
+            if not isinstance(configs, list) or len(configs) != n or not all(isinstance(c, dict) for c in configs):
+                raise ValueError("expected one object per harness/model pair")
+            # Python literals must round-trip as JSON without losing types or non-finite numbers.
+            if json.loads(json.dumps(configs, allow_nan=False)) != configs:
+                raise ValueError("expected JSON-compatible keys and values")
+            if any(any(k in c for k in (*IDENTITY_FIELDS, *RUN_FIELDS)) for c in configs):
+                raise ValueError("put attribution and reasoning_effort in their dedicated fields")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{where}: invalid run_parameters: {exc}") from exc
+    return replace(attr, reasoning_efforts=tuple(e or None for e in efforts), primary_model=primary, run_parameters=tuple(configs))
+
+
 def read_attribution(fields: Mapping[str, Any]) -> Attribution:
     """Read attribution from a dict/header containing `harness`+`model` or legacy `agent`."""
+    fields = _expand_runs(fields, "attribution")
     raw_h = _get_ci(fields, "harness")
     raw_m = _get_ci(fields, "model")
     raw_a = _get_ci(fields, "agent")
@@ -283,11 +405,10 @@ def read_attribution(fields: Mapping[str, Any]) -> Attribution:
                 m_slug, _ = canonical("model", mi) if mi else ("", False)
             hs.append(h_slug)
             ms.append(m_slug)
-        return Attribution(human=False, harnesses=tuple(hs), models=tuple(ms), legacy="")
+        attr = Attribution(human=False, harnesses=tuple(hs), models=tuple(ms))
+        return _with_run_settings(attr, fields, "attribution", required=False)
 
-    if a_str:
-        return _parse_legacy_agent(a_str)
-    return Attribution(human=False, harnesses=(), models=(), legacy="")
+    return _with_run_settings(_parse_legacy_agent(a_str), fields, "attribution", required=False)
 
 
 def _check_line_field(val: Any, name: str, where: str) -> str:
@@ -306,6 +427,7 @@ def check_attribution(
     where: str,
     historical: bool = False,
     strict: bool = False,
+    legacy_migration: bool = False,
 ) -> Tuple[Attribution, List[str]]:
     """Validate attribution fields (`agent: human` OR `harness` + `model`). Returns `(Attribution, warnings)`."""
     if historical:
@@ -315,6 +437,7 @@ def check_attribution(
             raw_a = str(_get_ci(fields, "agent") or "").strip()
             return Attribution(human=False, legacy=raw_a), []
 
+    fields = _expand_runs(fields, where)
     h_str = _check_line_field(_get_ci(fields, "harness"), "harness", where)
     m_str = _check_line_field(_get_ci(fields, "model"), "model", where)
     a_str = _check_line_field(_get_ci(fields, "agent"), "agent", where)
@@ -328,9 +451,9 @@ def check_attribution(
     if a_str and not h_str and not m_str:
         low = a_str.lower()
         if low == "human":
-            return Attribution(human=True, harnesses=(), models=(), legacy="human"), warnings
+            return _with_run_settings(Attribution(human=True, legacy="human"), fields, where, False), warnings
         if "(hee challenger" in low:
-            return _parse_legacy_agent(a_str), warnings
+            return _with_run_settings(_parse_legacy_agent(a_str), fields, where, strict), warnings
         if low in _BAD_VALUES or "todo" in low:
             raise ValueError(f"{where}: invalid attribution {a_str!r}; {FORMS_HINT}.")
         parts = [p.strip() for p in a_str.split("+") if p.strip()]
@@ -421,7 +544,10 @@ def check_attribution(
             hs.append(h_slug)
             ms.append(m_slug)
 
-        return Attribution(human=False, harnesses=tuple(hs), models=tuple(ms), legacy=""), warnings
+        attr = Attribution(human=False, harnesses=tuple(hs), models=tuple(ms))
+        if strict and len(set(attr.pairs)) != len(attr.pairs):
+            raise ValueError(f"{where}: list each harness/model pair once. Include repeated attempts in run_parameters.")
+        return _with_run_settings(attr, fields, where, required=strict and not legacy_migration), warnings
 
     # Neither form present
     raise ValueError(f"{where}: missing attribution; {FORMS_HINT}.")

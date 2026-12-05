@@ -13,6 +13,8 @@ and the formalizer are both credited with those points. Formalizing someone else
 A Python problem whose claim might be true can also receive a **Lean restatement**: add `problem.lean` stating the
 same claim, so the problem can be closed by `proof.lean`. A maintainer checks that the restatement is faithful.
 
+Record the reasoning effort used for this role. Use `unavailable` when hidden. Dot and non-LLM harnesses may omit it. For multi-model work, list the runs and name the primary model when known. Include available run parameters. [Fields and examples](../../docs/contributing.md#model-run-disclosure)
+
 1. List open drafts and read the target `problems/<ID>/README.md`:
    ```bash
    hee ls --drafts

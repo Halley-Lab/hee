@@ -24,7 +24,7 @@ AMBIGUOUS = object()
 # Explicit historical attribution mappings checked BEFORE alias canonicalization so
 # ambiguous values like `chatgpt-dot/gpt-6.2-sol` are never silently rewritten.
 EXPLICIT_MAP: Dict[str, object] = {
-    "gemini": ("antigravity", "carbon-high"),
+    "gemini": ("antigravity", "gemini-4-carbon-high"),
     "openai codex": ("codex", "gpt-6.2-astra"),
     "openai dot (ai-assisted)": ("dot", "undisclosed"),
     "chatgpt/openai-dot": ("dot", "undisclosed"),
@@ -104,7 +104,7 @@ def resolve_legacy_value(raw_val: str, where: str) -> Tuple[str, Optional[Tuple[
     h_csv = ", ".join(h for h, _ in attr.pairs)
     m_csv = ", ".join(m for _, m in attr.pairs)
     try:
-        check_attribution({"harness": h_csv, "model": m_csv}, where, strict=True)
+        check_attribution({"harness": h_csv, "model": m_csv}, where, strict=True, legacy_migration=True)
     except ValueError as exc:
         return "unmapped", None, str(exc)
     return "mapped", (h_csv, m_csv), ""

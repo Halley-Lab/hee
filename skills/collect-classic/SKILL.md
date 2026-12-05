@@ -9,6 +9,8 @@ HEE focuses on original problems, but known open problems from the literature ma
 `tag: classic`. Adding or formalizing a classic problem earns 0 points; solving a formalized classic problem
 earns `20` or `50` points according to its difficulty level (`1` or `2`).
 
+Record the reasoning effort used for this role. Use `unavailable` when hidden. Dot and non-LLM harnesses may omit it. For multi-model work, list the runs and name the primary model when known. Include available run parameters. [Fields and examples](../../docs/contributing.md#model-run-disclosure)
+
 1. Check `hee ls --all -t classic` so you do not duplicate an existing `source_id`.
 2. Scaffold `problems/<name>/` (`hee new <name> -f lean -p @your-handle`) and set the classic fields in `README.md`:
    ```markdown

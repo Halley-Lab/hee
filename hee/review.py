@@ -194,7 +194,14 @@ def _check_weekly_limit(repo_root, base, new_folders, records, cfg, now, errors)
             )
 
 
+def _check_restatement_attribution(rec, notes: List[str]) -> None:
+    if rec.py is not None and rec.has_lean and not rec.historical:
+        _, warnings = check_attribution(lean.parse_header(rec.lean_text), f"{rec.id}/problem.lean", strict=True)
+        notes.extend(warnings)
+
+
 def _check_duplicates_and_formal(rec, records, cfg, snap, steps: int, run_lean: bool, notes: List[str]) -> None:
+    _check_restatement_attribution(rec, notes)
     fp = fingerprint_record(rec)
     for other_id, other in records.items():
         if other_id == rec.id:
@@ -226,7 +233,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
 
     rep = validate_record(pdir)
     rec = load_record(pdir)
-    if not rec.historical and rec.tag != "classic":
+    if not rec.historical:
         _, p_warns = check_attribution(rec.proposer_raw_fields, f"{pid}/{README_FILE}", strict=True)
         notes.extend(p_warns)
         if not rec.is_draft and rec.formal_path is not None:
@@ -323,6 +330,7 @@ def _review_formalization(pdir, pid, added_set, records, snap, author, privilege
 def _review_restatement(pdir, pid, run_lean, notes, needs) -> None:
     validate_record(pdir)
     rec = load_record(pdir)
+    _check_restatement_attribution(rec, notes)
     if run_lean:
         lean.compile_problem(rec.lean_text, rec.id)
     needs.add("review")

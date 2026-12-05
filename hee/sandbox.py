@@ -304,7 +304,7 @@ def check_handle(value: str, field_name: str, where: str, historical: bool = Fal
     return value
 
 
-from hee.registry import Attribution, check_attribution, read_attribution
+from hee.registry import ATTRIBUTION_FIELDS, Attribution, attribution_fields, check_attribution, json_header_value, read_attribution
 
 _BAD_AGENT_VALUES = {"", "?", "tbd", "n/a", "none", "null", "unknown", "model or human"}
 _VAGUE_MODEL_KEYS = {
@@ -380,14 +380,15 @@ def parse_front_matter(text: str) -> Tuple[Dict[str, str], str]:
                     continue
                 key, colon, val = line.partition(":")
                 if colon:
-                    meta[key.strip().lower()] = _strip_yaml_comment(val)
+                    key = key.strip().lower()
+                    meta[key] = json_header_value(key, val, "#") or _strip_yaml_comment(val)
     return meta, body
 
 
 def _extract_top_consts(tree: ast.Module, label: str) -> Dict[str, Any]:
     """Extract literal top-level assignments without executing code."""
     consts: Dict[str, Any] = {}
-    meta_keys = {"FORMALIZER", "PROPOSER", "CLAIM", "AGENT", "HARNESS", "MODEL", "HISTORICAL"}
+    meta_keys = {"FORMALIZER", "PROPOSER", "CLAIM", "HISTORICAL", *(k.upper() for k in ATTRIBUTION_FIELDS)}
     for node in tree.body:
         target_name = None
         val_node = None
@@ -447,9 +448,7 @@ def load_problem(
         raise ValueError(f"{py_path.name}: CLAIM must be 'forall' or 'exists', got {claim!r}.")
     meta = {
         "claim": claim,
-        "agent": _str_var("AGENT"),
-        "harness": _str_var("HARNESS"),
-        "model": _str_var("MODEL"),
+        **attribution_fields(consts, python=True),
         "historical": historical,
     }
 
@@ -749,7 +748,7 @@ def read_solution(problem: Problem, solution_path: Path, run_eval: bool = True) 
         if not result["is_valid_solution"]:
             what = "a witness for" if problem.claim == "exists" else "a counterexample to"
             raise ValueError(f"{name} is NOT {what} {problem.problem_id}.")
-    raw_attr = {k: data.get(k, "") for k in ("harness", "model", "agent") if k in data}
+    raw_attr = attribution_fields(data)
     attr, _ = check_attribution(raw_attr, solution_path.name, problem.historical)
     return {
         "solver": solver,

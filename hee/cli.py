@@ -48,6 +48,8 @@ proposer: "{proposer}"
 # Use `agent: human` for pure human work, OR separate `harness` and `model` fields:
 # harness: "codex"
 # model: "gpt-5.5"
+# reasoning_effort: "<actual-setting>"
+# run_parameters: {{"temperature": 0.2}}  # optional example
 agent: human
 field: {field}
 ---
@@ -62,6 +64,8 @@ FORMALIZER = "{formalizer}"
 # Use AGENT = "human" for pure human work, OR separate HARNESS and MODEL fields:
 # HARNESS = "codex"
 # MODEL = "gpt-5.5"
+# REASONING_EFFORT = "<actual-setting>"
+# RUN_PARAMETERS = {{"temperature": 0.2}}  # optional example
 AGENT = "human"
 
 
@@ -80,6 +84,8 @@ formalizer: "{formalizer}"
 -- Use `agent: human` for pure human work, OR separate `harness` and `model` fields:
 -- harness: "codex"
 -- model: "gpt-5.5"
+-- reasoning_effort: "<actual-setting>"
+-- run_parameters: {{"temperature": 0.2}}  -- optional example
 agent: human
 -/
 import Mathlib
@@ -94,6 +100,8 @@ FORMALIZER = "{formalizer}"
 # Use AGENT = "human" for pure human work, OR separate HARNESS and MODEL fields:
 # HARNESS = "codex"
 # MODEL = "gpt-5.5"
+# REASONING_EFFORT = "<actual-setting>"
+# RUN_PARAMETERS = {{"temperature": 0.2}}  # optional example
 AGENT = "human"
 MODE = "minimize"  # "speedup", "minimize", or "maximize"
 TARGET = 1.0       # TODO: set strict target (speedup >= 1.5, or objective threshold baseline fails)

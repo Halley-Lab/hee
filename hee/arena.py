@@ -44,7 +44,9 @@ from hee.formats import (
     read_closer,
 )
 from hee.history import added_commits, format_iso, head_revision, parse_iso
+from hee.lean import parse_header
 from hee.registry import (
+    ATTRIBUTION_SCHEMA,
     Attribution,
     canonical,
     is_non_llm_harness,
@@ -303,6 +305,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             "proposer_models": eff_prop_attr.scored_models,
             "proposer_harnesses": eff_prop_attr.scored_harnesses,
             "proposer_pairs": [[h, m] for h, m in eff_prop_pairs],
+            "attribution": {"proposer": p_attr.run_disclosure()},
             "formalizer": rec.formalizer,
             "formalizer_agent": rec.formalizer_agent,
             "formalizer_badge": " + ".join(f_attr.badges()) if shared else "",
@@ -318,9 +321,13 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             "readme_text": rec.readme_text,
             "source_text": rec.source_text,
         }
+        if formal_active:
+            item["attribution"]["formalizer"] = f_attr.run_disclosure()
         if classic and not rec.historical:
             item["level_points"] = _num(level_pts)
         if rec.fmt == "python" and rec.has_lean:
+            if added(pdir / "problem.lean") <= now:
+                item["attribution"]["restater"] = read_attribution(parse_header(rec.lean_text)).run_disclosure()
             item["lean_path"] = f"{item['dir']}/problem.lean"
         if rec.opt is not None:
             item.update(
@@ -372,6 +379,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             closer = closers[0]
             info = read_closer(rec, closer, run_lean=run_lean, run_bench=False)
             closer_attr = info.get("attribution") or read_attribution({"agent": info.get("agent", "")})
+            item["attribution"]["solver"] = closer_attr.run_disclosure()
             c_pairs = attr_pairs(closer_attr)
             merged = added(closer)
             crel = closer.relative_to(repo_root).as_posix()
@@ -657,6 +665,7 @@ def _problem_row(item: Dict[str, Any]) -> Dict[str, Any]:
         "points": item["points"],
         "statement": item["statement"],
         "code": item["source_text"],
+        "attribution": {k: v for k, v in item["attribution"].items() if k != "solver"},
     }
     if item["format"] == "optimize":
         row["target"] = item["target"]
@@ -716,6 +725,7 @@ def export_benchmark_release(repo_root: Path, after_iso: str, as_of_iso: Optiona
             "outcome": item["status"],
             "closed_at": item["closed_at"],
             "solver": item["solver"],
+            "attribution": {"solver": item["attribution"]["solver"]},
         }
         if "payload" in item:
             answer["solution"] = item["payload"]
@@ -731,6 +741,7 @@ def export_benchmark_release(repo_root: Path, after_iso: str, as_of_iso: Optiona
     _write_jsonl(out_dir / "prompts.jsonl", prompts)
 
     manifest = {
+        "attribution_schema": ATTRIBUTION_SCHEMA,
         "benchmark": PROJECT_TITLE,
         "revision": snap["revision"],
         "after": after_iso,

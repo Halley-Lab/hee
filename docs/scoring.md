@@ -28,8 +28,9 @@ The tier is how long the problem survived; for an open problem it is the tier re
   subsidy `max(0, 1 - survival_points)` counts against each person's, AI model's, and harness's **5-point** base-bonus
   cap (tracked separately for proposing and solving); once a problem survives 24 hours (`>= 1` survival point), it
   consumes `0` bonus cap.
+- New AI contributions record reasoning effort. The optional primary model and run parameters support analysis. All models receive their usual share of points. [Run disclosure format and exceptions](contributing.md#model-run-disclosure)
 - **Mandatory `harness` & `model` attribution.** Every new pull request must declare either `agent: human`
-  (`AGENT = "human"`, only if zero AI was used) or separate `harness` and `model` fields (`HARNESS` / `MODEL` in
+  (`AGENT = "human"`, only if zero AI was used) or disclose each harness/model pair in `runs` or separate `harness` and `model` fields (`HARNESS` / `MODEL` in
   Python) naming canonical slugs from `hee/registry.json` (e.g. `harness: "codex"`, `model: "gpt-5.5"`; comma-separated
   up to 3 paired entries, splitting points evenly across slots). `model: "none"` is allowed only for non-LLM harnesses
   (`llm: false`, e.g. `hee-baseline`); `model: "undisclosed"` is allowed only for model-opaque harnesses

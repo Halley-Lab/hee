@@ -27,7 +27,7 @@ from hee.arena import load_arena_snapshot
 from hee.config import load_config
 from hee.formats import load_record
 from hee.history import format_iso, parse_iso
-from hee.optimize import evaluate_optimize_solution
+from hee.optimize import ATTRIBUTION_CONSTANTS, assigned_name, evaluate_optimize_solution
 from hee.sandbox import evaluate_solution, search_solution
 
 BOT = "@hee-challenger"
@@ -70,22 +70,19 @@ def _format_opt_closing(code: str, bot: str, harness: str, model: str, method: s
                 for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
                     futures.append(lines[ln - 1])
                     skip_lines.add(ln)
-            elif (
-                isinstance(node, _ast.Assign)
-                and len(node.targets) == 1
-                and isinstance(node.targets[0], _ast.Name)
-                and node.targets[0].id in ("SOLVER", "AGENT", "HARNESS", "MODEL", "METHOD")
-            ):
+            elif assigned_name(node) in ATTRIBUTION_CONSTANTS | {"SOLVER", "METHOD"}:
                 for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
                     skip_lines.add(ln)
         kept = [ln for idx, ln in enumerate(lines, 1) if idx not in skip_lines]
     except SyntaxError:
         kept = lines
     prefix = ("\n".join(futures) + "\n\n") if futures else ""
+    effort = 'REASONING_EFFORT = "default"\n' if model != "none" else ""
     header = (
         f'SOLVER = "{bot}"\n'
         f"HARNESS = {json.dumps(harness)}\n"
         f"MODEL = {json.dumps(model)}\n"
+        f"{effort}"
         f"METHOD = {json.dumps(method or 'HEE challenger round')}\n\n"
     )
     return prefix + header + "\n".join(kept).strip() + "\n"
@@ -321,6 +318,7 @@ def run_challenges(
             summary["rounds"].append({"id": item["id"], **entry})
             c_harness = BASELINE if name == BASELINE else "hee-challenger"
             c_model = "none" if name == BASELINE else name
+            effort_header = 'reasoning_effort: "default"\n' if name != BASELINE else ""
             round_note = f"day {milestone}" if isinstance(milestone, int) else "candidate round"
             c_method = method or f"HEE challenger ({round_note})"
             if opt_code is not None:
@@ -334,7 +332,7 @@ def run_challenges(
                 fname = "proof.lean" if proof["outcome"] == "proved" else "disproof.lean"
                 if not dry_run and not rec.closing_files():
                     (rec.dir / fname).write_text(
-                        f'/-\nsolver: "{BOT}"\nharness: "{c_harness}"\nmodel: "{c_model}"\nmethod: "{c_method}"\n-/\n\n{proof["lean"]}\n',
+                        f'/-\nsolver: "{BOT}"\nharness: "{c_harness}"\nmodel: "{c_model}"\n{effort_header}method: "{c_method}"\n-/\n\n{proof["lean"]}\n',
                         encoding="utf-8",
                     )
                 summary["solved"].append({"id": item["id"], "by": name})
@@ -347,6 +345,7 @@ def run_challenges(
                         "solver": BOT,
                         "harness": c_harness,
                         "model": c_model,
+                        **({"reasoning_effort": "default"} if name != BASELINE else {}),
                         key: x,
                         "method": c_method,
                     }, indent=2) + "\n", encoding="utf-8")

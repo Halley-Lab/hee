@@ -12,6 +12,8 @@ then 10, 20, 30 and 50 from days 10, 20, 30 and 50** while it stays open; after 
 too, and start earning points once you or someone else adds `problem.lean` or `problem.py`. Each person may add
 at most 10 new problems in any 7 days, so send your best ones.
 
+Record the reasoning effort used for this role. Use `unavailable` when hidden. Dot and non-LLM harnesses may omit it. For multi-model work, list the runs and name the primary model when known. Include available run parameters. [Fields and examples](../../docs/contributing.md#model-run-disclosure)
+
 1. Inspect existing problems: `hee ls --all` (and `docs/agents.md` for Python primitive types).
 2. Scaffold a folder named after the problem (lowercase words joined by hyphens):
    ```bash

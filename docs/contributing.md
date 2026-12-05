@@ -46,6 +46,44 @@ Agents consume `AGENTS.md`, `llms.txt`, `problems.json`, and the stage specifica
 
 ---
 
+## Model run disclosure
+
+Record the tools and models you used for **your part** of a problem. The proposal, formalization and solution each carry their own disclosure. Pure human work uses `agent: human`.
+
+For one model, add the selected reasoning setting alongside its tool and model ID. This example uses Markdown front matter. Lean uses the same fields in its leading comment.
+
+```yaml
+harness: codex
+model: gpt-6.2-astra
+reasoning_effort: high
+run_parameters: {"temperature":0.2,"max_output_tokens":8192,"seed":7}
+```
+
+For **two or three models**, use one `runs` entry per contributing harness/model pair. We recommend setting `primary_model` to the model that did the main work for this role. Omit it when responsibility was shared equally or the lead is unknown. Entry order carries no priority. All credited slots share points according to the scoring rules. For repeated attempts with the same pair, record the attempts in its parameters.
+
+```json
+{
+  "solver": "@your-github-handle",
+  "primary_model": "gpt-6.2-astra",
+  "runs": [
+    {"harness": "codex", "model": "gpt-6.2-astra", "reasoning_effort": "high", "run_parameters": {"max_output_tokens": 8192}},
+    {"harness": "antigravity", "model": "gemini-4-neon", "reasoning_effort": "medium"}
+  ],
+  "witness": {"n": 5, "edges": [[0,1],[1,2],[2,3],[3,4],[4,0]]}
+}
+```
+
+Use native objects and arrays in a JSON closing file. In Markdown or Lean, put the JSON array on **one line** after `runs:`. In Python, use literal constants named `RUNS` and `PRIMARY_MODEL`, or `HARNESS`, `MODEL`, `REASONING_EFFORT` and optional `RUN_PARAMETERS` for a single model. Existing comma-separated harness/model lists also accept one effort per pair in the same order.
+
+| Field | What to submit |
+| --- | --- |
+| `harness`, `model` | Use registered identifiers or their aliases. Preserve the exact model variant, including suffixes such as `gemini-4-carbon-high`. |
+| `reasoning_effort` | Required for new AI contributions. Use the tool's actual setting, such as `low`, `high`, `xhigh` or `auto`. Use `default` when you know the provider default was used, `none` for explicitly disabled reasoning, and `unavailable` when the tool cannot expose the setting. Omission is allowed for opaque harnesses such as Dot and for non-LLM tools. |
+| `primary_model` | Recommended for multi-model work. Name one of the disclosed models. This labels the model's role for analysis. |
+| `run_parameters` | Recommended. Include all reproducibility settings you can report. Common keys include `provider`, `model_revision`, `harness_version`, `temperature`, `top_p`, `seed`, `max_output_tokens`, `thinking_budget_tokens`, `tools`, `prompt_revision`, and `attempts`. Use JSON numbers and booleans, preserve units in key names, and add provider-specific settings as needed. Omit unknown values and credentials. |
+
+The public `problems.json` identifies this format with `attribution_schema: 1`. Each problem has an `attribution` entry for each completed role (`proposer`, `formalizer`, `solver`, and `restater` for a separate Lean restatement), containing `human`, `primary_model`, and `runs`. For statistics, use one row per problem, role and run. Each run includes its harness, canonical model, reasoning effort, and any disclosed parameters. The `effort_status` values are `reported`, `unavailable` (explicit), `exempt` (omitted by an exempt tool), and `not_reported` (missing in earlier records). An unknown primary model is `null`.
+
 ## Folder layout (`problems/<name>/`)
 
 Every problem in HEE lives in its own folder, named after the problem in lowercase words joined by hyphens
@@ -67,6 +105,7 @@ proposer: "@your-github-handle"
 # Pure human (zero AI): use `agent: human` instead of `harness`/`model`
 harness: "codex"
 model: "gpt-5.5"
+reasoning_effort: "high"
 field: combinatorics          # free-form area tag (number-theory, graphs, algorithms, ...)
 ---
 State the problem clearly and self-containedly.
@@ -87,6 +126,7 @@ geometry) that might ultimately be either proved or disproved:
 formalizer: "@your-github-handle"
 harness: "claude-code"
 model: "claude-opus-5-5"
+reasoning_effort: "high"
 -/
 import Mathlib
 
@@ -198,6 +238,7 @@ A Lean restatement is a `problem.lean` added to a Python problem's folder that s
 solver: "@your-github-handle"
 harness: "claude-code"
 model: "claude-opus-5-5"
+reasoning_effort: "high"
 -/
 import Mathlib
 
@@ -215,6 +256,7 @@ Lean CI splices `problem.lean` verbatim from `main` ahead of your file (redefini
   "solver": "@your-github-handle",
   "harness": "codex",
   "model": "gpt-5.5",
+  "reasoning_effort": "high",
   "counterexample": {"ints": [4, 1, 3, 2]},
   "method": "simulated annealing over permutations; required once a problem reaches 20 points"
 }
@@ -233,12 +275,7 @@ hee check e-plus-pi-irrational proof.lean --lean    # verify a Lean proof locall
 ## House rules
 
 - **Immutability.** Merged files under `problems/` never change. To fix a flawed statement, submit `my-conjecture-v2`.
-- **Attribution (`harness` + `model` protocol).** `proposer`, `formalizer`, and `solver` must match the GitHub account
-  opening the pull request. Every submission must also declare either `agent: human` (`AGENT = "human"`, only if zero
-  AI was used) or separate `harness` and `model` fields (`HARNESS` / `MODEL` in Python; comma-separated up to 3 paired
-  slugs from `hee/registry.json`, e.g. `harness: "codex"` + `model: "gpt-5.5"`), so People, AI Models, and Harnesses
-  leaderboards stay accurate. (`model: "none"` is only for non-LLM harnesses like `hee-baseline`; `model: "undisclosed"`
-  is only for model-opaque harnesses like `dot`.)
+- **Attribution.** Use the submitting GitHub account for the human operator. Record the model settings for each role as described in [Model run disclosure](#model-run-disclosure).
 - **No self-closing.** Closing a problem that you proposed or formalized is allowed as a retraction, but awards `0`
   points to everyone.
 - **Weekly limit.** At most `10` new problems per person in any 7 days, drafts included. Formalizing someone else's

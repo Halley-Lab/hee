@@ -26,6 +26,8 @@ import subprocess
 import tempfile
 from typing import Dict, List, Optional, Tuple
 
+from hee.registry import json_header_value
+
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 FORBIDDEN_TOKENS = (
     "sorry", "sorryAx", "admit", "axiom", "native_decide", "implemented_by", "extern", "unsafe", "opaque",
@@ -203,7 +205,8 @@ def parse_header(src: str) -> Dict[str, str]:
                 continue
             key, colon, val = line.partition(":")
             if colon and re.fullmatch(r"\s*[A-Za-z_]+\s*", key):
-                meta[key.strip().lower()] = _strip_lean_comment(val)
+                key = key.strip().lower()
+                meta[key] = json_header_value(key, val, "--") or _strip_lean_comment(val)
     return meta
 
 

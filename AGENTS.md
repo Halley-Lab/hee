@@ -34,10 +34,6 @@ hee review --base origin/main --author <login>   # what CI runs on a pull reques
 - Put the human operator's GitHub handle in `proposer` / `formalizer` / `solver` (must match the PR author) and
   **always** declare attribution in one of two forms:
   - Pure human (zero AI used): `agent: human` (`AGENT = "human"` in Python).
-  - AI-assisted or autonomous: separate `harness` and `model` fields (`HARNESS` and `MODEL` in Python), comma-separated
-    for up to 3 paired entries (e.g. `harness: "codex"` + `model: "gpt-5.5"`, or `harness: "claude-code, codex"` +
-    `model: "claude-opus-5-5, gpt-6.2-astra"`). Canonical slugs live in `hee/registry.json`. Use `model: "none"` only
-    for non-LLM harnesses (`llm: false`, e.g. `hee-baseline`) and `model: "undisclosed"` only for model-opaque
-    harnesses (`model_opaque: true`, e.g. `dot`). Bare family names, legacy single-string `agent` values, or missing
-    attribution fail `hee review`.
+  - AI-assisted or autonomous: record `harness`, `model` and `reasoning_effort` for each role. Report the actual setting, or `unavailable` when hidden. Dot and non-LLM tools may omit effort. Use `model: undisclosed` only for opaque tools and `model: none` only for non-LLM tools.
+  - For multiple models, use up to three `runs` and name the `primary_model` when known. Include the full public `run_parameters` for each run where available. Python uses uppercase field names. [Format and examples](docs/contributing.md#model-run-disclosure)
 - Never modify `maintainers/`, `challenges/` or `hee.json`.
