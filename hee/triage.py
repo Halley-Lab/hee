@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Any, Dict, List, Set, Tuple
@@ -342,8 +343,10 @@ def _merge_with_retry(
             if attempt < len(delays):
                 time.sleep(delays[attempt])
                 continue
-            detail = (exc.stderr or exc.stdout or str(exc)).strip()
-            raise RuntimeError(f"gh pr merge #{number} failed: {detail}") from exc
+            detail = (exc.stderr or exc.stdout or "").strip()
+            if detail:
+                print(f"gh pr merge #{number} failed: {detail}", file=sys.stderr)
+            raise
     return False
 
 

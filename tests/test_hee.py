@@ -1163,10 +1163,12 @@ class ReviewAndTriageTests(unittest.TestCase):
 
         with mock.patch("hee.triage.gh", side_effect=err), \
                 mock.patch("hee.triage.gh_json", return_value=open_same), \
-                mock.patch("hee.triage.time.sleep") as sleeper:
-            with self.assertRaisesRegex(RuntimeError, "Required status check expected"):
+                mock.patch("hee.triage.time.sleep") as sleeper, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            with self.assertRaises(subprocess.CalledProcessError):
                 _merge_with_retry("o/r", 48, "abc", delays=(1.0,))
             sleeper.assert_called_once_with(1.0)
+            self.assertIn("Required status check expected", stderr.getvalue())
 
     def test_scaffolding_commands_require_edits(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1816,7 +1818,8 @@ class HardeningTests(unittest.TestCase):
 
             with mock.patch("hee.triage.gh_json", side_effect=fake_gh_json), \
                     mock.patch("hee.triage._fetch", return_value=DRAFT_README), \
-                    mock.patch("hee.triage.gh", side_effect=fake_gh_race):
+                    mock.patch("hee.triage.gh", side_effect=fake_gh_race), \
+                    mock.patch("hee.triage.time.sleep"):
                 with self.assertRaises(subprocess.CalledProcessError):
                     run_triage(repo.root, "o/r", 7)
                 updated = dict(pr_obj, head={"sha": "new"})
