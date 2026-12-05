@@ -4,7 +4,8 @@ import numpy as np
 from scipy.spatial.distance import cdist
 
 FORMALIZER = "@2018cx"
-AGENT = "chatgpt-dot/gpt-6.2-sol"
+HARNESS = "dot"
+MODEL = "gpt-6.2-sol"
 MODE = "speedup"
 TARGET = 10.0
 CASES = 8

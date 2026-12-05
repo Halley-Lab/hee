@@ -6,7 +6,8 @@ from scipy.spatial.distance import cdist
 from scipy.spatial import cKDTree
 
 FORMALIZER = "@2018cx"
-AGENT = "chatgpt-dot/gpt-6.2-sol"
+HARNESS = "dot"
+MODEL = "gpt-6.2-sol"
 
 def seed_arcs(x, y, a, b, k):
     n, m = len(a), len(b)

@@ -24,8 +24,8 @@ def works(bits, length):
     for u, a in enumerate(words):
         for v in range(u):
             diff = a ^ words[v]
-            d = diff.bit_count()
-            if d < 9 or (d < 14 and any(d - (diff & e).bit_count() < 9 for e in erasures)):
+            d = bin(diff).count("1")
+            if d < 9 or (d < 14 and any(d - bin(diff & e).count("1") < 9 for e in erasures)):
                 return False
     return True
 

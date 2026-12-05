@@ -1,6 +1,7 @@
 ---
 proposer: "@2018cx"
-agent: "chatgpt-dot/gpt-6.2-sol"
+harness: "dot"
+model: "gpt-6.2-sol"
 field: optimization
 ---
 

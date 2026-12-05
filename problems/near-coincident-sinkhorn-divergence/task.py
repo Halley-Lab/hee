@@ -4,7 +4,8 @@ from scipy.linalg import solve
 from decimal import Decimal, Context, ROUND_HALF_EVEN
 
 FORMALIZER = "@2018cx"
-AGENT = "chatgpt-dot/gpt-6.2-sol"
+HARNESS = "dot"
+MODEL = "gpt-6.2-sol"
 MODE = "speedup"
 TARGET = 10.0
 CASES = 3

@@ -4,7 +4,8 @@ from scipy.special import roots_legendre
 from scipy.linalg import solve as linsolve
 
 FORMALIZER = "@2018cx"
-AGENT = "chatgpt-dot/gpt-6.2-sol"
+HARNESS = "dot"
+MODEL = "gpt-6.2-sol"
 
 def match(a,b,x,y):
    pa=a.copy()
