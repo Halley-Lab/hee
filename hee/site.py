@@ -139,6 +139,11 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   .flow { display: grid; grid-template-columns: 1fr 44px 1fr 44px 1fr 44px 1fr; height: 340px; }
   .flow { --f-arrow: var(--subtle); }
   .fcard { min-width: 0; align-self: stretch; border: 1px solid var(--border-strong); border-radius: 9px; overflow: hidden; background: var(--card); }
+  @media (hover: hover) and (pointer: fine) {
+    .fcard { transition: transform .2s ease-out, box-shadow .2s, border-color .2s; }
+    .fcard:hover { transform: translateY(-3px) scale(1.025); border-color: var(--subtle); box-shadow: 0 10px 28px -12px rgb(0 0 0 / .28); }
+  }
+  .fcard:active { border-color: var(--text); }
   .flow > .fcard { align-self: center; }
   .fpair { display: grid; grid-template-rows: 1fr 1fr; gap: 12px; }
   .fcard h3 { background: var(--forest); color: white; padding: 12px 16px; font: 600 21px/1.2 var(--serif); }
@@ -160,7 +165,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   @media (max-width: 560px) { .fpair { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; }
-    .btn:hover, .file:hover { transform: none !important; }
+    .fcard:hover, .btn:hover, .file:hover { transform: none !important; }
     .flow:hover .flink svg path { animation: none !important; stroke-dasharray: none !important; }
   }
   .draft-note { margin-top: 18px; font-size: 13.5px; color: var(--subtle); }
@@ -1046,6 +1051,14 @@ function openFromHash() {
     el.scrollIntoView({block: "start"});
   }
 }
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+document.querySelectorAll(".flow .fcard").forEach((card) => {
+  card.addEventListener("click", () => {
+    if (reducedMotion.matches) return;
+    card.animate([{ scale: ".97", borderColor: "var(--text)" }, {}], { duration: 280, easing: "ease-out" });
+  });
+});
 
 document.addEventListener("click", (e) => {
   const copy = e.target.closest("[data-copy],[data-copy-from]");
