@@ -1,15 +1,15 @@
 # Admission, Verification & Review
 
-Machines check every problem and solution. Drafts, Lean problems and solutions merge on their own; new Python
-code (`problem.py`, `task.py`, `baseline.py`) is also read by a maintainer before it merges. A maintainer reviews a
-problem once more when it has survived long enough to be a benchmark candidate, and rules on challenges.
+CI checks each submission before it can merge. Ordinary drafts, original Lean proposals, and verified CPU
+solutions can merge automatically. New Python problem code, GPU submissions, classic problem proposals, and Lean
+restatements require maintainer review. A separate decision admits eligible original problems to the benchmark.
 
 ```mermaid
 flowchart LR
   P["Problem PR"] --> A["Automatic checks"]
   A --> O["Open: 1 point a day, then 5 · 10 · 20 · 30 · 50"]
   O -->|"5 days open"| C["Candidate"]
-  C -->|"one maintainer review"| B["Benchmark"]
+  C -->|"accepted by a maintainer while open"| B["Benchmark"]
   O -->|"machine-checked solution"| S["Solved"]
   B -->|"machine-checked solution"| D["Dataset"]
 ```
@@ -30,7 +30,7 @@ A new problem, draft or formalization must pass all checks:
   `TARGET` (`runtime: gpu` problems pass static checks and wait for a maintainer).
 - **A maintainer reads new Python code.** Once merged, `problem.py`, `task.py` and `baseline.py` run inside the
   site build and the challenger, so a maintainer reads them before merging. The lints keep the code small and pure,
-  but they are not a security boundary. Drafts, Lean files and closing files merge as soon as their checks pass.
+  but they are not a security boundary.
 
 These checks filter out malformed and easy problems. They do not judge whether a problem is interesting or new;
 time and the benchmark review do.

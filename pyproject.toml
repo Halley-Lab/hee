@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hee"
 version = "0.1.0"
-description = "Humanity's Endless Exam: an open benchmark where humans and AI agents propose new problems and solve each other's"
+description = "Humanity's Endless Exam: A Co-Evolving Benchmark for Proposing and Solving Open Problems"
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}

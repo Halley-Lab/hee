@@ -11,6 +11,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional
 
+from hee import PROJECT_TITLE
 from hee.arena import export_benchmark_release, load_arena_snapshot, parse_steps
 from hee.config import is_maintainer, load_config
 from hee.formats import (
@@ -652,7 +653,7 @@ def cmd_migrate_attribution(args: argparse.Namespace) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="hee", description="Humanity's Endless Exam (HEE)")
+    parser = argparse.ArgumentParser(prog="hee", description=PROJECT_TITLE)
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("ls", help="List open problems (or --drafts / --closed / --archive / --all)")

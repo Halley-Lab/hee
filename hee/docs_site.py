@@ -10,6 +10,10 @@ from pathlib import Path
 import re
 from typing import Dict, List, Tuple
 
+from hee import PROJECT_TITLE
+from hee.site_theme import SITE_CSS
+
+
 DOC_PAGES: Tuple[Tuple[str, str, str], ...] = (
     ("contributing.md", "index.html", "Getting Started"),
     ("scoring.md", "scoring.html", "Scoring"),
@@ -27,7 +31,7 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>__TITLE__ · HEE Docs</title>
 <meta name="description" content="Documentation for Humanity's Endless Exam (HEE): __TITLE__." />
-<meta property="og:title" content="__TITLE__ · Humanity's Endless Exam" />
+<meta property="og:title" content="__TITLE__ · __PROJECT_TITLE__" />
 <meta property="og:description" content="Documentation for Humanity's Endless Exam (HEE): __TITLE__." />
 <meta property="og:type" content="website" />
 <meta property="og:image" content="https://halley-lab.github.io/hee/assets/og.png" />
@@ -35,64 +39,34 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 <meta name="twitter:image" content="https://halley-lab.github.io/hee/assets/og.png" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b1b1a'/%3E%3Cpath d='M6 16c0-2.7 2-4.7 4.4-4.7 3.5 0 5 9.4 8.5 9.4 2.4 0 4.4-2 4.4-4.7s-2-4.7-4.4-4.7c-3.5 0-5 9.4-8.5 9.4C8 20.7 6 18.7 6 16z' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
 <style>
-  :root {
-    --bg: #ffffff; --surface: #f7f7f5; --chip: #f1f0ed;
-    --border: #e6e4df; --border-strong: #d3d0c9;
-    --text: #1b1b1a; --muted: #43413d; --subtle: #686560; --faint: #9a968e;
-    --accent: #1f4f8a; --accent-soft: #edf2f9;
-    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --serif: "Iowan Old Style", "Source Serif Pro", "Source Serif 4", Charter, Georgia, serif;
-    --mono: ui-monospace, SFMono-Regular, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-    color-scheme: light;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #121211; --surface: #1a1a18; --chip: #232320;
-      --border: #2b2a27; --border-strong: #3b3a36;
-      --text: #ecebe7; --muted: #c6c3bc; --subtle: #9c9990; --faint: #6f6c65;
-      --accent: #93b4dc; --accent-soft: #19212c;
-      color-scheme: dark;
-    }
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14.5px; line-height: 1.68; -webkit-font-smoothing: antialiased; }
-  a { color: inherit; text-decoration: none; }
-  code, .mono { font-family: var(--mono); }
-  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-
-  .nav { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
-  .nav-inner { max-width: 1080px; margin: 0 auto; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-family: var(--serif); font-weight: 600; font-size: 16px; white-space: nowrap; }
-  .logo { width: 24px; height: 24px; border-radius: 5px; background: var(--text); display: grid; place-items: center; }
-  .logo svg { width: 17px; height: 17px; fill: none; stroke: var(--bg); stroke-width: 2.2; stroke-linecap: round; }
-  .nav-links { display: flex; align-items: center; gap: 22px; font-size: 13.5px; color: var(--subtle); }
-  .nav-links a:hover { color: var(--text); }
-  .nav-links a.active { color: var(--text); font-weight: 600; }
-  @media (max-width: 640px) { .nav-links { gap: 14px; } .nav-links .hide-sm { display: none; } .brand-name { display: none; } }
-
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 72px; display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 52px; align-items: start; }
+""" + SITE_CSS + """
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 72px; display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: clamp(24px,4vw,52px); align-items: start; }
   @media (max-width: 820px) { .wrap { grid-template-columns: 1fr; gap: 24px; padding: 24px 16px 56px; } .nav-inner { padding-left: 16px; padding-right: 16px; } }
 
-  .sidebar { position: sticky; top: 76px; font-size: 13.5px; }
-  .side-label { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--faint); margin-bottom: 10px; }
-  .side-nav { list-style: none; display: grid; gap: 3px; }
-  .side-nav a { display: block; padding: 6px 10px; border-radius: 6px; color: var(--muted); }
-  .side-nav a:hover { color: var(--text); background: var(--surface); }
-  .side-nav a.active { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .sidebar { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow-y: auto; font-size: 13.5px; }
+  .side-label { margin: 0; font: 600 21px/1.3 var(--serif); }
+  .side-nav { list-style: none; }
+  .side-nav > li + li { border-top: 1px solid var(--border); }
+  .side-nav > li > a { display: block; padding: 10px 14px; color: var(--muted); }
+  .side-nav > li > a:hover { background: var(--surface); }
+  .side-nav a.active { background: color-mix(in srgb, var(--sage) 10%, var(--card)); box-shadow: inset 3px 0 var(--sage); color: var(--text); font-weight: 600; }
   .toc { list-style: none; margin: 6px 0 8px 14px; padding-left: 10px; border-left: 1px solid var(--border); display: grid; gap: 4px; font-size: 12.5px; }
   .toc a { display: block; padding: 2px 6px; color: var(--subtle); border-radius: 4px; }
   .toc a:hover { color: var(--text); background: transparent; }
   @media (max-width: 820px) {
-    .sidebar { position: static; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
-    .side-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+    .sidebar { position: static; max-height: none; }
+    .side-nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; }
+    .side-nav > li + li { border: 0; }
+    .side-nav > li > a { padding: 5px 9px; }
     .toc { display: none; }
   }
 
-  .doc { max-width: 760px; min-width: 0; }
+  .doc { font-size: 14.5px; line-height: 1.68; overflow-wrap: anywhere; max-width: 760px; min-width: 0; }
   .doc-meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12.5px; color: var(--faint); margin-bottom: 10px; }
+  .doc-meta a { color: var(--subtle); }
   .doc-meta a:hover { color: var(--accent); }
-  .doc h1 { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; margin-bottom: 16px; }
-  .doc h2 { font-family: var(--serif); font-size: 20px; font-weight: 600; letter-spacing: -0.005em; margin: 36px 0 12px; padding-top: 20px; border-top: 1px solid var(--border); scroll-margin-top: 72px; }
+  .doc h1 { font-family: var(--serif); font-size: clamp(30px,3.5vw,42px); font-weight: 600; letter-spacing: -.025em; line-height: 1.2; margin-bottom: 16px; }
+  .doc h2 { font-family: var(--serif); font-size: 24px; font-weight: 600; letter-spacing: -0.005em; margin: 36px 0 12px; padding-top: 20px; border-top: 1px solid var(--border); scroll-margin-top: 72px; }
   .doc h1 + p + h2, .doc h2:first-of-type { border-top: 0; padding-top: 6px; }
   .doc h3 { font-size: 15px; font-weight: 600; margin: 24px 0 8px; scroll-margin-top: 72px; }
   .doc p { color: var(--muted); margin: 0 0 14px; }
@@ -106,14 +80,18 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 
   .table-wrap { overflow-x: auto; margin: 0 0 18px; border: 1px solid var(--border); border-radius: 8px; }
   .doc table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-  .doc th { text-align: left; font-size: 12px; font-weight: 600; color: var(--subtle); background: var(--surface); padding: 9px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .doc th { text-align: left; font-size: 12px; font-weight: 600; color: white; background: var(--indigo); padding: 9px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
   .doc td { padding: 9px 12px; border-bottom: 1px solid var(--border); color: var(--muted); vertical-align: top; }
+  .doc tbody tr:nth-child(even) td { background: var(--surface); }
   .doc tr:last-child td { border-bottom: 0; }
 
   .code-block { position: relative; margin: 0 0 16px; }
-  .code-block pre { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 56px 12px 14px; border-radius: 8px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; overflow-x: auto; white-space: pre; }
+  .code-block pre { background: var(--term-bg); border: 1px solid var(--border); color: var(--term-text); padding: 12px 56px 12px 14px; border-radius: 8px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; overflow-x: auto; white-space: pre; }
+  .code-block pre code { padding: 0; background: transparent; font-size: inherit; }
+  .doc th code { color: var(--text); }
   .copy-btn { position: absolute; top: 8px; right: 10px; font-size: 11.5px; color: var(--faint); padding: 2px 6px; border-radius: 4px; }
-  .copy-btn:hover { color: var(--text); background: var(--chip); }
+  .code-block .copy-btn { color: var(--term-text); background: var(--term-bg); }
+  .copy-btn:hover { text-decoration: underline; }
   pre.mermaid { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px 14px; margin: 0 0 18px; overflow-x: auto; text-align: center; }
 
   .pager { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; gap: 16px; font-size: 13.5px; }
@@ -132,16 +110,17 @@ DOC_TEMPLATE = """<!DOCTYPE html>
     <div class="nav-links">
       <a href="../#leaderboards">Leaderboard</a>
       <a href="../#problems">Problems</a>
+      <a href="../#how" class="hide-sm">How it works</a>
       <a href="../#contribute" class="hide-sm">Contribute</a>
-      <a href="./" class="active">Docs</a>
-      <a href="__REPO__" target="_blank" rel="noopener">GitHub ↗</a>
+      <a href="./" aria-current="page">Docs</a>
+      <a href="__REPO__" class="gh" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
   </div>
 </nav>
 
 <div class="wrap">
-  <aside class="sidebar">
-    <div class="side-label">Documentation</div>
+  <aside class="panel sidebar" aria-label="Documentation navigation">
+    <div class="panel-header"><div class="side-label">Documentation</div></div>
     <ul class="side-nav">__SIDEBAR__</ul>
   </aside>
   <article class="doc">
@@ -383,7 +362,7 @@ def build_docs_site(repo_root: Path, out_dir: Path, repo_url: str) -> None:
         side_items: List[str] = []
         for s_src, s_out, s_label in available:
             href = "./" if s_out == "index.html" else s_out
-            cls = ' class="active"' if s_src == src else ""
+            cls = ' class="active" aria-current="page"' if s_src == src else ""
             sub_toc = ""
             if s_src == src and toc:
                 sub_toc = '<ul class="toc">' + "".join(
@@ -402,7 +381,8 @@ def build_docs_site(repo_root: Path, out_dir: Path, repo_url: str) -> None:
         pager = f'<nav class="pager">{prev_link}{next_link}</nav>'
 
         rendered_page = (
-            DOC_TEMPLATE.replace("__TITLE__", html.escape(page_title or label))
+            DOC_TEMPLATE.replace("__PROJECT_TITLE__", html.escape(PROJECT_TITLE))
+            .replace("__TITLE__", html.escape(page_title or label))
             .replace("__SIDEBAR__", "".join(side_items))
             .replace("__BODY__", body_html)
             .replace("__PAGER__", pager)
