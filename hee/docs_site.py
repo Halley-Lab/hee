@@ -128,10 +128,10 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 <body>
 <nav class="nav">
   <div class="nav-inner">
-    <a href="../" class="brand"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12c0-2 1.5-3.5 3.3-3.5 2.6 0 3.8 7 6.4 7 1.8 0 3.3-1.5 3.3-3.5s-1.5-3.5-3.3-3.5c-2.6 0-3.8 7-6.4 7-1.8 0-3.3-1.5-3.3-3.5z"/></svg></span><span class="brand-name">Humanity's Endless Exam</span></a>
+    <a href="../" class="brand" aria-label="HEE homepage"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12c0-2 1.5-3.5 3.3-3.5 2.6 0 3.8 7 6.4 7 1.8 0 3.3-1.5 3.3-3.5s-1.5-3.5-3.3-3.5c-2.6 0-3.8 7-6.4 7-1.8 0-3.3-1.5-3.3-3.5z"/></svg></span><span class="brand-name">Humanity's Endless Exam</span></a>
     <div class="nav-links">
+      <a href="../#leaderboards">Leaderboard</a>
       <a href="../#problems">Problems</a>
-      <a href="../#leaderboards" class="hide-sm">Leaderboard</a>
       <a href="../#contribute" class="hide-sm">Contribute</a>
       <a href="./" class="active">Docs</a>
       <a href="__REPO__" target="_blank" rel="noopener">GitHub ↗</a>

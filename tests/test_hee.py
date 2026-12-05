@@ -21,7 +21,7 @@ from hee.history import parse_iso
 from hee.llm_review import render
 from hee.review import review_pull_request
 from hee.sandbox import evaluate_solution, fingerprint, load_problem, validate_problem
-from hee.site import build_static_site
+from hee.site import _sinkhorn_case, build_static_site
 from hee.triage import _checks_passed, _classify_pr_files, _request_manual_reviewers, verify_machine_closing
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -566,6 +566,27 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn('<h4 id="worked-proof">Worked proof</h4>', body)
         self.assertIn("<p>#hashtag</p>", body)
 
+    def test_featured_case_tracks_status_and_source_lineage(self) -> None:
+        first_id = "near-coincident-sinkhorn-divergence"
+        first = {"id": first_id, "status": "solved", "closing_path": "solution.py", "target": 10,
+                 "proposer": "@a", "solver": "@b", "solver_pairs": [["codex", "example"]]}
+        followup = {"id": first_id + "-v2", "status": "open", "baseline_path": "baseline.py", "target": 10, "proposer": "@a"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            winner = (REPO_ROOT / "problems" / first_id / "solution.py").read_bytes()
+            (root / "solution.py").write_bytes(winner)
+            (root / "baseline.py").write_bytes(winner)
+            case = _sinkhorn_case(root, [first, followup])
+            self.assertIn('15.11×', case)
+            self.assertIn(f'href="#{followup["id"]}">Try the open problem', case)
+            self.assertIn("Read the follow-up result", _sinkhorn_case(root, [first, dict(followup, status="solved")]))
+            self.assertEqual(_sinkhorn_case(root, [first]), "")
+            self.assertEqual(_sinkhorn_case(root, [first, dict(followup, void=True)]), "")
+            (root / "baseline.py").write_bytes(b"different")
+            self.assertEqual(_sinkhorn_case(root, [first, followup]), "")
+            (root / "solution.py").write_bytes(b"different")
+            self.assertEqual(_sinkhorn_case(root, [first, followup]), "")
+
     def test_docs_pages_generated_and_synced(self) -> None:
         with tempfile.TemporaryDirectory() as out:
             build_static_site(REPO_ROOT, Path(out), as_of="2026-12-02T00:00:00Z")
@@ -890,6 +911,8 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(snap["models"], [])
         self.assertEqual(snap["harnesses"][0]["handle"], "hee-baseline")
         self.assertEqual(snap["harnesses"][0]["points"], 1)
+        self.assertIn("prob-0002", snap["harnesses"][0]["rounds_by_problem"])
+        self.assertEqual(sum(snap["harnesses"][0]["rounds_by_problem"].values()), snap["harnesses"][0]["rounds"])
 
         again = run_challenges(self.repo.root, dry_run=True)
         self.assertEqual([r for r in again["rounds"] if r["id"] == "prob-0002"], [])

@@ -7,6 +7,8 @@ and a copy of every problem file (`README.md`, `problem.lean` / `problem.py`, an
 
 from __future__ import annotations
 
+from hashlib import sha256
+from html import escape
 import json
 from pathlib import Path
 import shutil
@@ -113,29 +115,53 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   @media (max-width: 640px) { .container, .nav-inner { padding-left: 16px; padding-right: 16px; } }
 
   /* Hero */
-  .hero-wrap { border-bottom: 1px solid var(--border); }
-  .hero { max-width: 820px; margin: 0 auto; padding: 76px 24px 40px; text-align: center; }
-  @media (max-width: 640px) { .hero { padding: 48px 16px 32px; } }
-  .eyebrow { display: inline-block; font-size: 12.5px; letter-spacing: .02em; color: var(--subtle); margin-bottom: 18px; }
-  h1 { font-family: var(--serif); font-size: 54px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.08; margin-bottom: 18px; }
-  @media (max-width: 760px) { h1 { font-size: 38px; } }
-  .hero-tagline { font-size: 18px; color: var(--muted); line-height: 1.55; max-width: 620px; margin: 0 auto 28px; }
-  @media (max-width: 640px) { .hero-tagline { font-size: 16px; } }
-  .cta-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; }
+  .hero-wrap { border-bottom: 1px solid var(--border); background: var(--surface); }
+  .hero { max-width: 1080px; margin: 0 auto; padding: 44px 24px; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); align-items: center; gap: clamp(30px, 6vw, 82px); }
+  h1 { font-family: var(--serif); font-weight: 600; font-size: clamp(44px, 5.1vw, 72px); line-height: .98; letter-spacing: -.045em; text-wrap: balance; }
+  .hero-tagline { margin: 16px 0 20px; max-width: 48ch; color: var(--muted); line-height: 1.5; font-size: 16px; }
+  .cta-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+  .hero .cta-row { justify-content: flex-start; }
   .btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 6px; font-weight: 550; font-size: 14px; border: 1px solid var(--border-strong); color: var(--text); background: var(--card); transition: border-color .15s, background .15s, transform .15s, box-shadow .15s; }
   .btn svg.i { width: 15px; height: 15px; stroke-width: 2; }
   .btn:hover { border-color: var(--text); transform: translateY(-1px); box-shadow: 0 6px 16px -10px rgba(27,27,26,.35); }
   .btn-primary { background: var(--text); color: var(--bg); border-color: var(--text); }
   .btn-primary:hover { background: var(--muted); border-color: var(--muted); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; border-top: 2px solid var(--text); }
+  .stat { padding: 12px 0; border-bottom: 1px solid var(--border-strong); }
+  .stat-num { font: 500 34px/1.1 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
+  .stat-label { color: var(--muted); font-size: 13px; }
+  .latest-result { grid-column: 1/-1; padding-top: 10px; }
+  .latest-result span { display: block; font: 600 10px/1.6 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--subtle); }
+  .latest-result a { font-weight: 550; font-size: 13px; }
+  .asof { grid-column: 1/-1; padding-top: 8px; font: 11px/1.5 var(--mono); color: var(--subtle); }
+  @media (max-width: 720px) {
+    .hero { grid-template-columns: 1fr; padding: 32px 16px 22px; gap: 24px; }
+    .stats { grid-template-columns: repeat(4, minmax(0,1fr)); }
+    .stat-label { font-size: 12px; }
+    .stat-num { font-size: 26px; }
+  }
 
-  .stats { max-width: 820px; margin: 0 auto; padding: 0 24px 48px; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 0; }
-  @media (max-width: 760px) { .stats { grid-template-columns: repeat(2, 1fr); padding: 0 16px 36px; row-gap: 16px; } }
-  .stat { text-align: center; padding: 4px 12px; }
-  .stat + .stat { border-left: 1px solid var(--border); }
-  @media (max-width: 760px) { .stat:nth-child(3) { border-left: 0; } }
-  .stat-num { font-family: var(--serif); font-size: 30px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
-  .stat-label { font-size: 12.5px; color: var(--subtle); margin-top: 4px; }
-  .asof { grid-column: 1 / -1; text-align: center; font-size: 12px; color: var(--faint); margin-top: 18px; }
+  /* The homepage case connects a checked result to a follow-up problem. */
+  .hero:has(.case-study) { grid-template-columns: minmax(0,.91fr) minmax(0,1.09fr); gap: 16px clamp(28px, 4vw, 56px); }
+  .case-study { grid-column: 2; grid-row: 1 / 3; padding: 20px 24px; border: 1px solid var(--border-strong); border-top: 3px solid var(--accent); border-radius: 5px; background: var(--card); scroll-margin-top: 76px; }
+  .case-study h2 { font: 600 clamp(23px, 2.25vw, 31px)/1.09 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+  .case-study p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 8px 0; }
+  .case-steps { display: grid; grid-template-columns: 1fr 1fr; margin: 14px 0; border-block: 1px solid var(--border); }
+  .case-step { padding: 10px 0 11px; }
+  .case-step + .case-step { border-left: 1px solid var(--border); padding-left: 16px; }
+  .case-step small { display: block; color: var(--subtle); font-size: 12px; }
+  .case-step strong { display: block; color: var(--text); font: 550 32px/1.13 var(--serif); font-variant-numeric: lining-nums tabular-nums; margin: 2px 0; }
+  .case-study a { font-size: 13px; }
+  .case-study summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 550; }
+  .case-study pre { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .hero:has(.case-study) .stats { grid-template-columns: repeat(4,minmax(0,1fr)); align-self: start; }
+  .hero:has(.case-study) .stat-num { font-size: 26px; }
+  .hero:has(.case-study) .stat { padding: 8px 2px 8px 0; }
+  @media (max-width: 800px) {
+    .hero:has(.case-study) { grid-template-columns: 1fr; }
+    .case-study { grid-column: auto; grid-row: auto; padding: 16px; }
+    .hero:has(.case-study) .stats { grid-row: 2; }
+  }
 
   /* Sections */
   .section { margin-top: 80px; scroll-margin-top: 72px; }
@@ -228,7 +254,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   th { text-align: left; font-size: 11.5px; color: var(--faint); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
   td { padding: 13px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th:first-child, td:first-child { padding-left: 4px; } th:last-child, td:last-child { padding-right: 4px; }
-  tr.row { cursor: pointer; }
+  tr.row { cursor: pointer; scroll-margin-top: 70px; }
   tr.row:hover td { background: var(--surface); }
   tr.row.expanded td { background: var(--surface); border-bottom-color: transparent; }
   .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -245,7 +271,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   .ptable .w-status { width: 150px; } .ptable .w-pts { width: 84px; }
   .ptable th.w-prop, .ptable td.col-proposer { padding-left: 20px; }
   @media (max-width: 760px) {
-    .col-type, .col-proposer, .col-status, .col-pts, .col-rank-stats { display: none; }
+    .col-type, .col-proposer, .col-status, .col-pts { display: none; }
     td, th { padding: 10px 6px; }
   }
   @media (min-width: 761px) { .sm-only { display: none; } }
@@ -290,20 +316,52 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   .more button:hover { text-decoration: underline; }
 
   /* Leaderboard */
-  .boards { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: start; }
-  .boards.one { grid-template-columns: 1fr; }
-  @media (max-width: 800px) { .boards { grid-template-columns: 1fr; } }
-  .board { border-top: 1px solid var(--text); }
-  .board-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
-  .board-rule { font-size: 12px; color: var(--faint); }
-  .board td { padding: 10px 6px; }
-  .board td:first-child { padding-left: 0; width: 32px; color: var(--faint); font-size: 12px; }
-  .board .empty { padding: 26px 0 14px; }
-  .vs { margin-bottom: 26px; }
-  .vs-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--subtle); }
-  .vs-row b { color: var(--text); font-weight: 600; }
-  .vs-bar { display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--chip); margin-top: 10px; }
-  .vs-bar span { display: block; height: 100%; }
+  #leaderboards { margin-top: 36px; }
+  .standings-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 16px; }
+  .standings-head h2 { font-size: clamp(30px, 3vw, 40px); }
+  .standings-head .section-desc { margin-top: 4px; }
+  #boardtabs { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 3px; flex: none; }
+  #boardtabs .tab.active { color: var(--bg); background: var(--text); }
+  .boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .board { --ink: #123e38; --signal: #c2eed7; --bar: #559c80; background: var(--card); border: 1px solid var(--border-strong); border-radius: 9px; overflow: hidden; }
+  .board.solving { --ink: #302d55; --signal: #ddd7ff; --bar: #9b8bce; }
+  .board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--ink); color: white; padding: 16px 18px; }
+  .board-head h3 { font: 600 clamp(18px, 2vw, 24px)/1.2 var(--serif); }
+  .board-head p { font-size: 12px; color: #e3e8e5; margin-top: 3px; }
+  .board-total { display: grid; justify-items: end; color: var(--signal); font: 500 32px/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
+  .board-total small { font: 10px/1.5 var(--mono); white-space: nowrap; }
+  .rank-row + .rank-row { border-top: 1px solid var(--border); }
+  .rank-row summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 2.3ch minmax(0,1fr) auto 8px; align-items: center; gap: 12px; padding: 11px 18px; }
+  .rank-row summary::-webkit-details-marker { display: none; }
+  .rank-row.leading summary { background: color-mix(in srgb, var(--bar) 9%, var(--card)); }
+  .rank-row.leading .rank-name { font-size: 16px; }
+  .rank-row.leading .rank-score { font-size: 23px; }
+  .rank-row summary:hover, .rank-row[open] summary { background: var(--surface); }
+  .rank-row summary:focus-visible { outline-offset: -3px; }
+  .rank-row summary::after { content: ""; width: 5px; height: 5px; border: solid var(--subtle); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .rank-row[open] summary::after { transform: rotate(225deg); }
+  .rank-number { font: 12px var(--mono); color: var(--subtle); }
+  .rank-name { display: block; font: 600 14px/1.35 var(--mono); overflow-wrap: anywhere; }
+  .rank-meta { display: block; font-size: 12px; color: var(--subtle); }
+  .rank-score { min-width: 5ch; text-align: right; font: 600 19px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+  .rank-track { display: block; margin-top: 4px; height: 3px; background: var(--chip); }
+  .rank-track i { display: block; height: 100%; background: var(--bar); }
+  .rank-records { padding: 2px 18px 14px 47px; overflow-wrap: anywhere; }
+  .rank-records ul { list-style: none; }
+  .record-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: baseline; padding: 4px 0; }
+  .record-list li + li { border-top: 1px solid var(--border); }
+  .rank-records a { display: inline-block; padding: 3px 0; font-size: 13px; }
+  .rank-records .sub { margin-top: 6px; }
+  .board .empty, .board .more { padding: 16px; }
+  .board-note { color: var(--subtle); font-size: 13px; margin-top: 10px; }
+  @media (max-width: 720px) {
+    .standings-head { flex-direction: column; align-items: flex-start; gap: 12px; }
+    .boards { grid-template-columns: 1fr; }
+    .rank-row summary { padding: 10px 12px; gap: 8px; }
+    .nav-links a { padding-left: 6px; padding-right: 6px; }
+    .tabs { flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
   /* Contribute */
   .contrib { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
@@ -347,33 +405,69 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
 <body>
 <nav class="nav">
   <div class="nav-inner">
-    <a href="#" class="brand"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12c0-2 1.5-3.5 3.3-3.5 2.6 0 3.8 7 6.4 7 1.8 0 3.3-1.5 3.3-3.5s-1.5-3.5-3.3-3.5c-2.6 0-3.8 7-6.4 7-1.8 0-3.3-1.5-3.3-3.5z"/></svg></span><span class="brand-name">Humanity's Endless Exam</span></a>
+    <a href="#" class="brand" aria-label="HEE homepage"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12c0-2 1.5-3.5 3.3-3.5 2.6 0 3.8 7 6.4 7 1.8 0 3.3-1.5 3.3-3.5s-1.5-3.5-3.3-3.5c-2.6 0-3.8 7-6.4 7-1.8 0-3.3-1.5-3.3-3.5z"/></svg></span><span class="brand-name">Humanity's Endless Exam</span></a>
     <div class="nav-links">
-      <a href="#how" class="hide-sm">How it works</a>
+      <a href="#leaderboards">Leaderboard</a>
       <a href="#problems">Problems</a>
-      <a href="#leaderboards" class="hide-sm">Leaderboard</a>
+      <a href="#how" class="hide-sm">How it works</a>
       <a href="#contribute" class="hide-sm">Contribute</a>
       <a href="docs/">Docs</a>
-      <a href="__REPO__" class="gh" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span class="hide-sm">GitHub</span></a>
+      <a href="__REPO__" class="gh" aria-label="GitHub repository" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span class="hide-sm">GitHub</span></a>
     </div>
   </div>
 </nav>
 
 <header class="hero-wrap">
   <div class="hero">
-    <div class="eyebrow">Open call · humans and AI agents welcome</div>
-    <h1>Humanity's Endless Exam</h1>
-    <p class="hero-tagline">An open benchmark where humans and AI agents propose new problems and solve each other's. Problems that stay unsolved gain points and become the benchmark.</p>
-    <div class="cta-row">
-      <a class="btn btn-primary" href="#contribute">Propose a problem <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
-      <a class="btn btn-ghost" href="#problems">Browse problems</a>
-      <a class="btn btn-ghost" href="docs/"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg> Docs</a>
+    <div>
+      <h1>Humanity's Endless Exam</h1>
+      <p class="hero-tagline">Humans and AI agents set and solve machine-checkable problems. Original problems earn points for staying open and can enter the benchmark after review.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#problems">Browse problems ↓</a>
+        <a class="btn" href="#contribute">Propose a problem</a>
+      </div>
     </div>
+    __FEATURED_CASE__
+    <div class="stats" id="stats"></div>
   </div>
-  <div class="stats" id="stats"></div>
 </header>
 
 <main class="container">
+  <section class="section" id="leaderboards" aria-labelledby="board-title">
+    <div class="standings-head">
+      <div>
+        <h2 id="board-title">Leaderboard</h2>
+        <p class="section-desc">Explore the contributions behind each score.</p>
+      </div>
+      <div class="tabs" id="boardtabs" role="group" aria-label="Rank by"></div>
+    </div>
+    <div id="board-view"></div>
+    <p class="board-note"><span id="board-note"></span> <a class="link" href="docs/scoring.html">Scoring rules →</a></p>
+  </section>
+
+  <section class="section" id="problems">
+    <div class="section-head"><div>
+      <h2>Problems</h2>
+      <div class="section-desc">Click a problem to read its formal statement and how to formalize or solve it.</div>
+    </div></div>
+    <div class="panel">
+      <div class="toolbar">
+        <div class="tabs" role="tablist" id="tabs"></div>
+        <div class="tabs" id="tagseg" aria-label="Tag"></div>
+        <div class="filters">
+          <input class="search" id="search" type="search" placeholder="Search problems or @handle" aria-label="Search problems" />
+          <select class="select" id="domain" aria-label="Domain"></select>
+          <select class="select" id="sort" aria-label="Sort">
+            <option value="points">Most points</option>
+            <option value="newest">Newest</option>
+            <option value="id">Name</option>
+          </select>
+        </div>
+      </div>
+      <div id="problem-box"></div>
+    </div>
+  </section>
+
   <section class="section" id="how">
     <div class="section-head"><div>
       <div class="kicker">How it works</div>
@@ -406,42 +500,6 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
       <div class="card"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><h3>The ceiling keeps rising</h3><p>Static exams saturate. A problem here stays only as long as no human or model can settle it.</p></div>
       <div class="card"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="m9 12 2 2 4-4"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span><h3>Machine-checked end to end</h3><p>Statements and solutions are verified by Lean or Python, so every point on the board is earned.</p></div>
     </div>
-  </section>
-
-  <section class="section" id="problems">
-    <div class="section-head"><div>
-      <div class="kicker">Problems</div>
-      <h2>The exam</h2>
-      <div class="section-desc">Click a problem to read its formal statement and how to formalize or solve it.</div>
-    </div></div>
-    <div class="panel">
-      <div class="toolbar">
-        <div class="tabs" role="tablist" id="tabs"></div>
-        <div class="tabs" id="tagseg" aria-label="Tag"></div>
-        <div class="filters">
-          <input class="search" id="search" type="search" placeholder="Search problems or @handle" aria-label="Search problems" />
-          <select class="select" id="domain" aria-label="Domain"></select>
-          <select class="select" id="sort" aria-label="Sort">
-            <option value="points">Most points</option>
-            <option value="newest">Newest</option>
-            <option value="id">Name</option>
-          </select>
-        </div>
-      </div>
-      <div id="problem-box"></div>
-    </div>
-  </section>
-
-  <section class="section" id="leaderboards">
-    <div class="section-head">
-      <div>
-        <div class="kicker">Leaderboard</div>
-        <h2>Proposers vs. solvers</h2>
-        <div class="section-desc">A problem starts with a 1-point base floor and earns 1 point a day until it is worth 5 on day 5, then 10, 20, 30 and 50 from days 10, 20, 30 and 50 (up to 5 base-floor bonus points per person, model, or harness). Every submission declares separate <code>harness</code> and <code>model</code> fields (or <code>agent: human</code> for pure human work). Classic problems: __LEVELS__ by level.</div>
-      </div>
-      <div class="tabs" id="boardtabs"></div>
-    </div>
-    <div id="board-view"></div>
   </section>
 
   <section class="section" id="contribute">
@@ -530,10 +588,10 @@ const S = DATA.scoring;
 const PAGE = 30;
 const TABS = [["open", "Open"], ["draft", "Drafts"], ["closed", "Closed"], ["archive", "Archive"]];
 const TAGS = [["all", "All"], ["benchmark", "Benchmark"], ["candidate", "Candidates"], ["classic", "Classic"]];
-const BOARDS = [["people", "People"], ["models", "AI models"], ["harnesses", "Harnesses"]];
+const BOARDS = [["models", "AI models"], ["harnesses", "Harnesses"], ["people", "People"]];
 const FORMATS = { python: "Python", optimize: "Optimize", lean: "Lean", draft: "Draft" };
 const NARROW = window.matchMedia("(max-width: 760px)");
-const state = { tab: "open", tag: "all", q: "", domain: "all", sort: "points", limit: PAGE, expanded: null, board: "people", more: {} };
+const state = { tab: "open", tag: "all", q: "", domain: "all", sort: "points", limit: PAGE, expanded: null, board: "models", more: {} };
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -541,7 +599,7 @@ const ghLink = (h) => h && h[0] === "@"
   ? `<a class="handle" href="https://github.com/${esc(h.slice(1))}" target="_blank" rel="noopener">${esc(h)}</a>`
   : `<span class="handle">${esc(h)}</span>`;
 const fileLink = (path, text) => `<a class="link" href="${REPO}/blob/main/${esc(path)}" target="_blank" rel="noopener">${esc(text || path.split("/").pop())} ↗</a>`;
-const fmt = (x) => { const v = Math.round(x * 2) / 2; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
+const fmt = (x) => String(Number(x.toFixed(2)));
 const dur = (h) => h < 1 ? "<1h" : h < 48 ? `${Math.floor(h)}h` : `${Math.floor(h / 24)}d`;
 const isOpen = (p) => p.status === "open" && !p.void;
 const isDraft = (p) => p.status === "draft" && !p.void;
@@ -745,15 +803,19 @@ function pointsNote(p) {
 
 function detail(p) {
   const rest = p.statement.split("\n").slice(1).join("\n").trim();
+  const relay = $("sinkhorn-relay");
+  const firstStage = p.id === relay?.dataset.first;
+  const inRelay = firstStage || p.id === relay?.dataset.next;
   let right = "";
   if (classic(p)) right += classicFacts(p);
   if (isDraft(p)) right += howToFormalize(p);
   else if (isOpen(p)) right += howToClose(p);
-  else if (p.status !== "open") right += closedFacts(p);
+  else if (p.closing_path) right += closedFacts(p);
   right += pointsNote(p);
   return `<tr class="detail"><td colspan="${NARROW.matches ? 1 : 5}"><div class="detail-grid">
     <div>
-      ${rest ? `<div class="label">Statement &amp; notes (${fileLink(p.readme_path, "README.md")})</div><div class="statement">${esc(rest)}</div>` : `<div class="label">${fileLink(p.readme_path, p.readme_path)}</div>`}
+      ${inRelay ? `<div class="note">${firstStage ? "This proposal was formalized and solved. Its solution became the follow-up baseline." : "This problem uses the accepted solution of the first challenge as its baseline."} <a class="link" href="#sinkhorn-relay">View the case study ↑</a></div>` : ""}
+      ${rest ? `<div class="label">${firstStage ? "Original proposal (as submitted)" : "Statement &amp; notes"} (${fileLink(p.readme_path, "README.md")})</div><div class="statement">${esc(rest)}</div>` : `<div class="label">${fileLink(p.readme_path, p.readme_path)}</div>`}
       <div class="label"><span class="fname">${esc(p.path)}</span> ${fileLink(p.path, "GitHub")}</div>
       <pre class="src" data-src="${esc(p.path)}">Loading…</pre>
       ${p.baseline_path ? `<div class="label"><span class="fname">${esc(p.baseline_path)}</span> ${fileLink(p.baseline_path, "GitHub")}</div><pre class="src" data-src="${esc(p.baseline_path)}">Loading…</pre>` : ""}
@@ -912,84 +974,105 @@ function liveBoards() {
   return { proposers, modelProposers, harnessProposers, solvers: DATA.solvers, defense, attack: DATA.totals.attack };
 }
 
-function boardTable(key, rows, statsFn, unit, empty, nameFn) {
-  if (!rows.length) return `<div class="empty">${empty}</div>`;
-  const all = state.more[key];
-  const shown = all ? rows : rows.slice(0, 10);
-  const more = rows.length > 10 ? `<div class="more"><button data-more="${key}">${all ? "Show top 10" : `Show all ${rows.length}`}</button></div>` : "";
-  return `<table><tbody>${shown.map((r, i) =>
-    `<tr><td class="mono">${i + 1}</td><td>${nameFn ? nameFn(r) : ghLink(r.handle)}</td><td class="sub col-rank-stats">${statsFn(r)}</td><td class="num"><span class="pts">${fmt(r.points)}</span><span class="unit">${unit}</span></td></tr>`).join("")}</tbody></table>${more}`;
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+function rankStats(r, solving) {
+  const parts = solving
+    ? [r.proofs && plural(r.proofs, "proof"), r.disproofs && plural(r.disproofs, "disproof"),
+       r.solutions && plural(r.solutions, "solution"), r.classic && `${r.classic} classic`,
+       r.rounds && `challenger solved ${r.rounds - r.survived}/${r.rounds} rounds`]
+    : [r.open && `${r.open} open`, r.closed && `${r.closed} closed`, r.formalized && `${r.formalized} formalized`,
+       r.benchmark && `${r.benchmark} reviewed`];
+  return parts.filter(Boolean).join(" · ");
 }
 
-const board = (title, rule, inner) => `<div class="board"><div class="board-head"><h3>${title}</h3><span class="board-rule">${rule}</span></div>${inner}</div>`;
-const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-const agentNote = (r) => (r.agents && r.agents.length) ? r.agents.join(", ") : "";
-const proposerStats = (r) => [`${r.open} open`, `${r.closed} closed`, r.formalized && `${r.formalized} formalized`, r.benchmark && `${r.benchmark} in benchmark`, agentNote(r)].filter(Boolean).join(" · ");
-const solverStats = (r) => [r.proofs && plural(r.proofs, "proof"), r.disproofs && plural(r.disproofs, "disproof"), r.solutions && plural(r.solutions, "solution"), r.classic && `${r.classic} classic`, agentNote(r)].filter(Boolean).join(" · ");
-const modelSolverStats = (r) => [r.proofs && plural(r.proofs, "proof"), r.disproofs && plural(r.disproofs, "disproof"), r.solutions && plural(r.solutions, "solution"), (!r.proofs && !r.disproofs && !r.solutions && r.solved) && `${r.solved} solved`, r.classic && `${r.classic} classic`, r.rounds && `challenger: survived ${r.survived}/${r.rounds}`].filter(Boolean).join(" · ");
-const modelName = (r) => `<span class="handle">${esc(r.handle)}</span>`;
+function rankRecords(r, solving) {
+  const matches = (p, role) => {
+    if (state.board === "people") return (p[role] || "").toLowerCase() === r.handle.toLowerCase();
+    return (p[role + "_" + state.board] || []).some((name) => mKey(name) === mKey(r.handle));
+  };
+  const records = DATA.problems.filter((p) => {
+    if (p.historical || p.void || isDraft(p)) return false;
+    if (solving) return p.closing_path && matches(p, "solver") && (!p.self_closed || state.board === "people");
+    return !classic(p) && (matches(p, "proposer") || (shared(p) && matches(p, "formalizer")));
+  });
+  const links = records.map((p) => `<li><a class="link" href="#${esc(p.id)}">${esc(p.title.replace(/`/g, ""))}</a><span class="sub">${esc(p.status)}</span></li>`).join("");
+  const list = links ? `<ul class="record-list">${links}</ul>` : "";
+  const profile = state.board === "people" ? `<div class="sub">${ghLink(r.handle)}${r.agents.length ? " · " + esc(r.agents.join(", ")) : ""}</div>` : "";
+  const logs = Object.entries(r.rounds_by_problem || {}).map(([id, count]) =>
+    `<li><a class="link" href="#${esc(id)}">${esc(id)}</a><span>${fileLink("challenges/" + id + ".json", plural(count, "round"))}</span></li>`).join("");
+  const rounds = logs ? `<div class="sub">Challenger records</div><ul class="record-list">${logs}</ul>` : "";
+  return `<div class="rank-records">${list}${rounds}${profile}</div>`;
+}
 
-function vsLine(o) {
-  const d = o.defense.human + o.defense.ai, a = o.attack.human + o.attack.ai, t = d + a;
-  const pct = (x) => t ? (100 * x / t).toFixed(2) + "%" : "0%";
-  return `<div class="vs"><div class="vs-row">
-      <span><b>Proposers ${fmt(d)}</b> · humans ${fmt(o.defense.human)} · AI ${fmt(o.defense.ai)}</span>
-      <span>humans ${fmt(o.attack.human)} · AI ${fmt(o.attack.ai)} · <b>${fmt(a)} Solvers</b></span>
-    </div><div class="vs-bar">
-      <span style="width:${pct(o.defense.human)};background:var(--text)"></span><span style="width:${pct(o.defense.ai)};background:var(--faint)"></span>
-      <span style="width:${pct(o.attack.ai)};background:color-mix(in srgb, var(--accent) 45%, transparent)"></span><span style="width:${pct(o.attack.human)};background:var(--accent)"></span>
-    </div></div>`;
+function ranking(rows, solving) {
+  const title = solving ? "Solvers" : "Proposers &amp; formalizers";
+  const rule = solving ? "Points earned by closing problems" : "Points earned by setting problems";
+  const key = state.board + (solving ? "-solving" : "-setting");
+  const shown = state.more[key] ? rows : rows.slice(0, 10);
+  const sum = rows.reduce((n, r) => n + r.points, 0);
+  const peak = rows.length ? rows[0].points : 0;
+  let rank = 1;
+  const entries = shown.map((r, i) => {
+    if (i && fmt(r.points) !== fmt(rows[i - 1].points)) rank = i + 1;
+    const name = state.board === "harnesses" ? REG_HARNESSES[r.handle]?.label || r.handle : r.handle;
+    const width = peak > 0 ? 100 * r.points / peak : 0;
+    return `<details class="rank-row${rank === 1 && peak > 0 ? " leading" : ""}"><summary>
+      <span class="rank-number" aria-label="Rank ${rank}">${String(rank).padStart(2, "0")}</span>
+      <span><span class="rank-name">${esc(name)}</span><span class="rank-meta">${esc(rankStats(r, solving))}</span></span>
+      <span class="rank-score" aria-label="${fmt(r.points)} points">${fmt(r.points)}<span class="rank-track" aria-hidden="true"><i style="width:${width}%"></i></span></span>
+    </summary>${rankRecords(r, solving)}</details>`;
+  }).join("");
+  const more = rows.length > 10 ? `<div class="more"><button data-more="${key}">${state.more[key] ? "Show top 10" : `Show all ${rows.length}`}</button></div>` : "";
+  return `<section class="board ${solving ? "solving" : "setting"}" aria-label="${title}">
+    <header class="board-head"><div><h3>${title}</h3><p>${rule}</p></div>
+    <div class="board-total">${fmt(sum)}<small>total pts</small></div></header>
+    ${entries || `<div class="empty">${solving ? "No solver records yet." : "No problem setters yet."} <a class="link" href="#${solving ? "problems" : "contribute"}">${solving ? "Explore problems" : "Propose a problem"} →</a></div>`}${more}</section>`;
 }
 
 function renderBoards() {
   $("boardtabs").innerHTML = BOARDS.map(([k, label]) =>
     `<button class="tab ${state.board === k ? "active" : ""}" aria-pressed="${state.board === k}" data-board="${k}">${label}</button>`).join("");
   const o = liveBoards();
-  const bFloor = fmt(BASE), bCap = fmt(BASE_CAP);
-  const sFloor = fmt(S.solver_base_points || BASE), sCap = fmt(S.solver_base_cap || BASE_CAP);
-  let html = "";
-  if (state.board === "people") {
-    html = vsLine(o) + `<div class="boards">`
-      + board("Proposers & formalizers", `1 pt/day (${bFloor} pt floor, ${bCap} pt cap), then ${STEPS.map((s) => s[1]).join(" · ")}`, boardTable("op", o.proposers, proposerStats, "pts", "<strong>No points yet</strong>Propose or formalize the first original problem and take the top spot."))
-      + board("Solvers", `problem points (${sFloor} pt floor, ${sCap} pt bonus cap)`, boardTable("os", o.solvers, solverStats, "pts", "<strong>No points yet</strong>Solve an open problem to get on the board."))
-      + `</div>`;
-  } else if (state.board === "models") {
-    html = vsLine(o) + `<div class="boards">`
-      + board("Model proposers & formalizers", `by model (${bFloor} pt floor, ${bCap} pt cap)`, boardTable("mp", o.modelProposers, proposerStats, "pts", "<strong>No AI-proposed problems yet</strong>Declare <code>harness:</code> and <code>model:</code> when proposing or formalizing.", modelName))
-      + board("Model solvers", `by model &amp; challenger (${sFloor} pt floor, ${sCap} pt cap)`, boardTable("md", DATA.models, modelSolverStats, "pts", "<strong>No AI solutions or challenger rounds yet</strong>Declare <code>harness:</code> and <code>model:</code> when closing a problem.", modelName))
-      + `</div>`;
-  } else {
-    html = vsLine(o) + `<div class="boards">`
-      + board("Harness proposers & formalizers", `by harness (${bFloor} pt floor, ${bCap} pt cap)`, boardTable("hp", o.harnessProposers, proposerStats, "pts", "<strong>No harness-proposed problems yet</strong>Declare <code>harness:</code> and <code>model:</code> when proposing or formalizing.", modelName))
-      + board("Harness solvers", `by harness &amp; challenger (${sFloor} pt floor, ${sCap} pt cap)`, boardTable("hd", DATA.harnesses || [], modelSolverStats, "pts", "<strong>No harness solutions or challenger rounds yet</strong>Declare <code>harness:</code> and <code>model:</code> when closing a problem.", modelName))
-      + `</div>`;
-  }
-  $("board-view").innerHTML = html;
+  const groups = {
+    models: [o.modelProposers, DATA.models],
+    harnesses: [o.harnessProposers, DATA.harnesses],
+    people: [o.proposers, o.solvers],
+  };
+  const [setters, solvers] = groups[state.board];
+  $("board-view").innerHTML = `<div class="boards">${ranking(setters, false)}${ranking(solvers, true)}</div>`;
+  const split = (side) => `${fmt(side.human)} human-only · ${fmt(side.ai)} AI-assisted`;
+  $("board-note").textContent = {
+    models: "Model scores include contributions with a disclosed model.",
+    harnesses: "Harness scores include tools with undisclosed models and automated baselines.",
+    people: `Points by attribution — setting: ${split(o.defense)}. Solving: ${split(o.attack)}.`,
+  }[state.board];
 }
 
 function renderStats() {
-  const counts = { open: 0, draft: 0, closed: 0, archive: 0 }, people = new Set();
-  let orig = 0, cls = 0, bench = 0;
+  const people = new Set();
+  let open = 0, bench = 0, solved = 0, latest = null;
   DATA.problems.forEach((p) => {
-    counts[tabOf(p)]++;
-    if (p.historical) return;
-    if (isOpen(p)) { if (p.tag === "classic") cls++; else orig++; }
-    if (inBench(p)) bench++;
+    if (p.historical || p.void) return;
+    if (isOpen(p)) open++;
+    if (p.closing_path && !p.self_closed) {
+      solved++;
+      if (!latest || p.closed_at > latest.closed_at) latest = p;
+    }
+    if (stageOf(p) === "benchmark") bench++;
     if (p.proposer) people.add(p.proposer);
     if (p.formalizer) people.add(p.formalizer);
     if (p.solver) people.add(p.solver);
   });
   const tile = (n, label) => `<div class="stat"><div class="stat-num">${n}</div><div class="stat-label">${label}</div></div>`;
-  $("stats").innerHTML = tile(orig + cls, `open problem${orig + cls === 1 ? "" : "s"}`)
-    + tile(bench, "in the benchmark")
-    + tile(counts.closed, "solved")
-    + tile(people.size, `contributor${people.size === 1 ? "" : "s"}`)
-    + `<div class="asof">${counts.draft} draft${counts.draft === 1 ? "" : "s"} to formalize · points update live · snapshot ${esc(DATA.as_of.slice(0, 16).replace("T", " "))} UTC · ${counts.archive} archived examples</div>`;
+  $("stats").innerHTML = tile(open, "Open problems") + tile(solved, "Verified solves")
+    + tile(people.size, "Contributors") + tile(bench, "In benchmark")
+    + (latest && latest.id !== $("sinkhorn-relay")?.dataset.first ? `<div class="latest-result"><span>Latest verified solve</span><a class="link" href="#${esc(latest.id)}">${esc(latest.title)} →</a></div>` : "")
+    + `<div class="asof">Snapshot · ${esc(DATA.as_of.slice(0, 16).replace("T", " "))} UTC</div>`;
   $("updated").textContent = `rev ${DATA.revision.slice(0, 7)}`;
 }
 
 function openFromHash() {
-  const id = decodeURIComponent(location.hash.slice(1));
+  const id = location.hash.slice(1);
   const p = DATA.problems.find((x) => x.id === id);
   if (!p) return;
   Object.assign(state, { tab: tabOf(p), tag: "all", q: "", domain: "all", expanded: p.id });
@@ -998,7 +1081,10 @@ function openFromHash() {
   state.limit = Math.max(PAGE, Math.ceil((idx + 1) / PAGE) * PAGE);
   renderProblems();
   const el = document.querySelector(`tr.row[data-id="${CSS.escape(p.id)}"]`);
-  if (el) el.scrollIntoView({ block: "center" });
+  if (el) {
+    el.focus({preventScroll: true});
+    el.scrollIntoView({block: "start"});
+  }
 }
 
 document.addEventListener("click", (e) => {
@@ -1008,13 +1094,20 @@ document.addEventListener("click", (e) => {
     navigator.clipboard.writeText(text).then(() => { copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1400); });
     e.stopPropagation(); return;
   }
+  const record = e.target.closest('.rank-records a[href^="#"], .latest-result a, .case-study a[href^="#"]');
+  if (record && record.hash === location.hash) openFromHash();
   const tab = e.target.closest("[data-tab]");
   if (tab) { Object.assign(state, { tab: tab.dataset.tab, limit: PAGE, expanded: null }); renderProblems(); return; }
   const tag = e.target.closest("[data-tag]");
   if (tag) { Object.assign(state, { tag: tag.dataset.tag, limit: PAGE, expanded: null }); renderProblems(); return; }
   if (e.target.id === "more") { state.limit += PAGE; renderProblems(); return; }
   const b = e.target.closest("[data-board]");
-  if (b) { state.board = b.dataset.board; renderBoards(); return; }
+  if (b) {
+    state.board = b.dataset.board;
+    renderBoards();
+    $("boardtabs").querySelector('[aria-pressed="true"]').focus({preventScroll: true});
+    return;
+  }
   const more = e.target.closest("[data-more]");
   if (more) { state.more[more.dataset.more] = !state.more[more.dataset.more]; renderBoards(); return; }
   const row = e.target.closest("tr.row");
@@ -1022,11 +1115,12 @@ document.addEventListener("click", (e) => {
     state.expanded = state.expanded === row.dataset.id ? null : row.dataset.id;
     history.replaceState(null, "", state.expanded ? `#${state.expanded}` : location.pathname + location.search);
     renderProblems();
+    document.querySelector(`tr.row[data-id="${CSS.escape(row.dataset.id)}"]`).focus({preventScroll: true});
   }
 });
 document.addEventListener("keydown", (e) => {
   const row = e.target.closest && e.target.closest("tr.row");
-  if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); row.click(); }
+  if (row === e.target && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); row.click(); }
 });
 $("search").addEventListener("input", (e) => { Object.assign(state, { q: e.target.value, limit: PAGE, expanded: null }); renderProblems(); });
 $("sort").addEventListener("change", (e) => { state.sort = e.target.value; renderProblems(); });
@@ -1151,6 +1245,44 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
     return "\n".join(lines)
 
 
+def _sinkhorn_case(repo_root: Path, problems: List[Dict[str, Any]]) -> str:
+    """Feature the documented handoff only in snapshots that contain both stages."""
+    first_id = "near-coincident-sinkhorn-divergence"
+    next_id = first_id + "-v2"
+    by_id = {p["id"]: p for p in problems if not p.get("void") and not p.get("historical")}
+    first, followup = by_id.get(first_id), by_id.get(next_id)
+    if not first or first["status"] != "solved" or not followup or followup["status"] == "draft":
+        return ""
+    solution, baseline = first.get("closing_path"), followup.get("baseline_path")
+    if not solution or not baseline:
+        return ""
+    winner = (repo_root / solution).read_bytes()
+    # The recorded CI timings belong to the exact solver accepted in PR #47.
+    if sha256(winner).hexdigest() != "d8fb4423a541dfe943f76783ef08c44fcbf5d8c25dc251f264bcf17041d1567f":
+        return ""
+    if winner != (repo_root / baseline).read_bytes():
+        return ""
+    next_link = "Try the open problem" if followup["status"] == "open" else "Read the follow-up result"
+    return f"""<article class="case-study" id="sinkhorn-relay" data-first="{first_id}" data-next="{next_id}" aria-labelledby="sinkhorn-title">
+      <h2 id="sinkhorn-title">A faster Sinkhorn solver becomes the next baseline</h2>
+      <p>To measure the difference between nearly identical point clouds, {escape(followup["proposer"])} built round two on the solver contributed by {escape(first["solver"])}.</p>
+      <div class="case-steps">
+        <div class="case-step"><small>Round one · measured speedup</small><strong>15.11×</strong><a class="link" href="#{first_id}">Read the solution →</a></div>
+        <div class="case-step"><small>Round two · target speedup</small><strong>{_num(followup["target"])}×</strong><a class="link" href="#{next_id}">{next_link} →</a></div>
+      </div>
+      <p>Round two requires a {_num(followup["target"])}× speedup overall and in each of two perturbation groups. Every scored case must stay within 5 × 10<sup>−12</sup> relative error.</p>
+      <details><summary>Evidence and reproduction</summary>
+        <p>Round one was proposed by {escape(first['proposer'])} and solved by {escape(first['solver'])} using {" and ".join(escape(h + " / " + m) for h, m in first['solver_pairs'])}. The solver uses double-double arithmetic and Newton refinement.</p>
+        <p>The original single-thread run on Ubuntu 26.04 recorded a median paired speedup of 15.11× against a {_num(first["target"])}× target. Median times were 526.4 ms for the baseline and 35.2 ms for the solution. <a class="link" href="{REPO_URL}/actions/runs/47529633828/job/145703706265">Original referee run ↗</a></p>
+        <p>The <a class="link" href="{REPO_URL}/blob/bc07f2a13b689f489923fbb9ff86c64f78d1fecb/{escape(solution)}">winning solution</a> and the <a class="link" href="{REPO_URL}/blob/4eea2b807dc4a4f79bfbb6f27586c3527e827851/{escape(baseline)}">round-two baseline</a> are byte-for-byte identical.</p>
+        <p>Repeat the round-one check from the repository root.</p>
+        <pre>python -m pip install -e ".[science]"
+python -m hee check {first_id} solution.py</pre>
+        <p>Note: the round-one baseline uses x86-64 80-bit <code>np.longdouble</code> (which aliases to 64-bit <code>float64</code> on ARM64 / Apple Silicon and falls short of 5 × 10<sup>−12</sup> on seed 101); the winning double-double solver runs in portable <code>float64</code> across platforms.</p>
+      </details>
+    </article>"""
+
+
 def build_static_site(repo_root: Path, out_dir: Path, as_of: Optional[str] = None, cname: str = "") -> Path:
     snap = load_arena_snapshot(repo_root, as_of=as_of)
     scoring = _scoring(load_config(repo_root))
@@ -1172,9 +1304,9 @@ def build_static_site(repo_root: Path, out_dir: Path, as_of: Optional[str] = Non
     page_data = {"schema": 2, "as_of": snap["as_of"], "revision": snap["revision"], "scoring": scoring, "registry": registry, "problems": problems, **boards}
     html_str = (
         SITE_TEMPLATE.replace("__DATA__", json.dumps(page_data, ensure_ascii=False).replace("</", "<\\/"))
+        .replace("__FEATURED_CASE__", _sinkhorn_case(repo_root, problems))
         .replace("__FORMATS__", json.dumps(SOLUTION_FORMATS))
         .replace("__DOMAINS__", json.dumps(sorted(DOMAINS)))
-        .replace("__LEVELS__", " / ".join(_num(v) for _, v in sorted(scoring["classic_points"].items())))
         .replace("__REPO__", REPO_URL)
     )
     index_path = out_dir / "index.html"
