@@ -127,9 +127,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          branch="challenger/records-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          branch="challenger/records"
           gh auth setup-git
-          git push origin "HEAD:refs/heads/$branch"
+          git push --force origin "HEAD:refs/heads/$branch"
           echo "[Open the records PR](https://github.com/$GITHUB_REPOSITORY/compare/main...$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"
       - name: Open issues for problems a model flagged
         env:
