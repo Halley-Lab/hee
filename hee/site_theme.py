@@ -1,5 +1,24 @@
 """Shared typography, navigation and leaderboard panel styles for the generated site."""
 
+LOGO_SVG = (
+    '<svg viewBox="0 0 256 256" aria-hidden="true">'
+    '<rect width="256" height="256" rx="48" fill="#121211"/>'
+    '<path d="M28.5 128C28.5 97 51.5 74 79.1 74C119.4 74 136.6 182 176.9 182C204.5 182 227.5 159 227.5 128C227.5 97 204.5 74 176.9 74C136.6 74 119.4 182 79.1 182C51.5 182 28.5 159 28.5 128Z" fill="none" stroke="#ffffff" stroke-width="27" stroke-linecap="round"/>'
+    '<path d="M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4" fill="none" stroke="#121211" stroke-width="33"/>'
+    '<path d="M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4" fill="none" stroke="#ffffff" stroke-width="27" stroke-linecap="round"/>'
+    "</svg>"
+)
+
+FAVICON_TAGS = (
+    '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 256 256\'%3E'
+    "%3Crect width='256' height='256' rx='48' fill='%23121211'/%3E"
+    "%3Cpath d='M28.5 128C28.5 97 51.5 74 79.1 74C119.4 74 136.6 182 176.9 182C204.5 182 227.5 159 227.5 128C227.5 97 204.5 74 176.9 74C136.6 74 119.4 182 79.1 182C51.5 182 28.5 159 28.5 128Z' fill='none' stroke='white' stroke-width='27' stroke-linecap='round'/%3E"
+    "%3Cpath d='M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4' fill='none' stroke='%23121211' stroke-width='33'/%3E"
+    "%3Cpath d='M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4' fill='none' stroke='white' stroke-width='27' stroke-linecap='round'/%3E"
+    '%3C/svg%3E" />\n'
+    '<link rel="apple-touch-icon" href="https://halley-lab.github.io/brand/halley-lab-logo-dark.png" />'
+)
+
 SITE_CSS = """
   :root {
     --forest: #123e38; --mint: #c2eed7; --sage: #559c80;
@@ -40,8 +59,8 @@ SITE_CSS = """
   .nav { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
   .nav-inner { max-width: 1080px; margin: 0 auto; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
   .brand { display: flex; align-items: center; gap: 10px; font-family: var(--serif); font-weight: 600; font-size: 16px; white-space: nowrap; }
-  .logo { width: 24px; height: 24px; border-radius: 5px; background: var(--text); display: grid; place-items: center; }
-  .logo svg { width: 17px; height: 17px; fill: none; stroke: var(--bg); stroke-width: 2.2; stroke-linecap: round; }
+  .logo { width: 25px; height: 25px; border-radius: 5px; overflow: hidden; border: 1px solid var(--border); display: block; flex: none; }
+  .logo svg { width: 100%; height: 100%; display: block; }
   .nav-links { display: flex; align-items: center; gap: 2px; font-size: 13.5px; color: var(--subtle); }
   .nav-links a { padding: 6px 10px; border-radius: 6px; }
   .nav-links a:hover { color: var(--text); }

@@ -11,7 +11,7 @@ import re
 from typing import Dict, List, Tuple
 
 from hee import PROJECT_TITLE
-from hee.site_theme import SITE_CSS
+from hee.site_theme import FAVICON_TAGS, LOGO_SVG, SITE_CSS
 
 
 DOC_PAGES: Tuple[Tuple[str, str, str], ...] = (
@@ -37,7 +37,7 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 <meta property="og:image" content="https://halley-lab.github.io/hee/assets/og.png" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:image" content="https://halley-lab.github.io/hee/assets/og.png" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b1b1a'/%3E%3Cpath d='M6 16c0-2.7 2-4.7 4.4-4.7 3.5 0 5 9.4 8.5 9.4 2.4 0 4.4-2 4.4-4.7s-2-4.7-4.4-4.7c-3.5 0-5 9.4-8.5 9.4C8 20.7 6 18.7 6 16z' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+""" + FAVICON_TAGS + """
 <style>
 """ + SITE_CSS + """
   .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 72px; display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: clamp(24px,4vw,52px); align-items: start; }
@@ -106,7 +106,7 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 <body>
 <nav class="nav">
   <div class="nav-inner">
-    <a href="../" class="brand" aria-label="HEE homepage"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12c0-2 1.5-3.5 3.3-3.5 2.6 0 3.8 7 6.4 7 1.8 0 3.3-1.5 3.3-3.5s-1.5-3.5-3.3-3.5c-2.6 0-3.8 7-6.4 7-1.8 0-3.3-1.5-3.3-3.5z"/></svg></span><span class="brand-name">Humanity's Endless Exam</span></a>
+    <a href="../" class="brand" aria-label="HEE homepage"><span class="logo">""" + LOGO_SVG + """</span><span class="brand-name">Humanity's Endless Exam</span></a>
     <div class="nav-links">
       <a href="../#leaderboards">Leaderboard</a>
       <a href="../#problems">Problems</a>

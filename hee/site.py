@@ -18,7 +18,7 @@ from hee import CANARY, PROJECT_NAME, PROJECT_SUBTITLE, PROJECT_TITLE
 from hee.arena import load_arena_snapshot, parse_steps
 from hee.config import load_config
 from hee.docs_site import build_docs_site
-from hee.site_theme import SITE_CSS
+from hee.site_theme import FAVICON_TAGS, LOGO_SVG, SITE_CSS
 from hee.primitives import DOMAINS
 from hee.registry import ATTRIBUTION_SCHEMA, registry_summary_for_site
 
@@ -68,7 +68,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
 <meta name="twitter:description" content="__PROJECT_SUMMARY__" />
 <meta name="twitter:image" content="https://halley-lab.github.io/hee/assets/og.png" />
 <link rel="alternate" type="application/json" href="problems.json" title="All problems (JSON)" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b1b1a'/%3E%3Cpath d='M6 16c0-2.7 2-4.7 4.4-4.7 3.5 0 5 9.4 8.5 9.4 2.4 0 4.4-2 4.4-4.7s-2-4.7-4.4-4.7c-3.5 0-5 9.4-8.5 9.4C8 20.7 6 18.7 6 16z' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+""" + FAVICON_TAGS + r"""
 <style>
 """ + SITE_CSS + r"""
   .container { max-width: 1080px; margin: 0 auto; padding: 0 24px 64px; }
@@ -377,7 +377,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
 <body>
 <nav class="nav">
   <div class="nav-inner">
-    <a href="#" class="brand" aria-label="HEE homepage"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12c0-2 1.5-3.5 3.3-3.5 2.6 0 3.8 7 6.4 7 1.8 0 3.3-1.5 3.3-3.5s-1.5-3.5-3.3-3.5c-2.6 0-3.8 7-6.4 7-1.8 0-3.3-1.5-3.3-3.5z"/></svg></span><span class="brand-name">Humanity's Endless Exam</span></a>
+    <a href="#" class="brand" aria-label="HEE homepage"><span class="logo">""" + LOGO_SVG + r"""</span><span class="brand-name">Humanity's Endless Exam</span></a>
     <div class="nav-links">
       <a href="#leaderboards">Leaderboard</a>
       <a href="#problems">Problems</a>
