@@ -9,17 +9,17 @@ CLAIM = "exists"
 
 
 def domain(s: IntSet) -> bool:
-    return 2 <= s.size <= 32 and s.max_val <= 300
+    return 2 <= s.size <= 34 and s.max_val <= 320
 
 
 def check(s: IntSet) -> bool:
-    if s.size != 32:
+    if s.size != 34:
         return False
     marks = s.elements
-    counts = [0] * 121
+    counts = [0] * 136
     for i in range(len(marks)):
         for j in range(i + 1, len(marks)):
             d = abs(marks[i] - marks[j])
-            if d <= 120:
+            if d <= 135:
                 counts[d] += 1
-    return all(2 <= counts[d] <= 4 for d in range(1, 121))
+    return all(2 <= counts[d] <= 4 for d in range(1, 136))
