@@ -6,9 +6,9 @@ HARNESS = "deepseek-harness"
 MODEL = "deepseek-flash"
 REASONING_EFFORT = "unavailable"
 MODE = "minimize"
-TARGET = 382000.0
+TARGET = 299500.0
 CASES = 6
-TIME_LIMIT_S = 10.0
+TIME_LIMIT_S = 60.0
 
 N_JOBS = 120
 N_FAMILIES = 8
