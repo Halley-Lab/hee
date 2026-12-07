@@ -45,6 +45,7 @@ EXAMPLES = {
 
 README_TEMPLATE = """---
 proposer: "{proposer}"
+# affiliation: "<institution>"  # optional, recommended for display on the Contributors page
 # Use `agent: human` for pure human work, OR separate `harness` and `model` fields:
 # harness: "codex"
 # model: "gpt-5.5"
@@ -61,6 +62,7 @@ Optional definitions, context or notes.
 PY_TEMPLATE = """from hee.primitives.{domain} import {cls}
 
 FORMALIZER = "{formalizer}"
+# AFFILIATION = "<institution>"  # optional, recommended for display on the Contributors page
 # Use AGENT = "human" for pure human work, OR separate HARNESS and MODEL fields:
 # HARNESS = "codex"
 # MODEL = "gpt-5.5"
@@ -81,6 +83,7 @@ def check({var}: {cls}) -> bool:
 
 LEAN_TEMPLATE = """/-
 formalizer: "{formalizer}"
+-- affiliation: "<institution>"  -- optional, recommended for display on the Contributors page
 -- Use `agent: human` for pure human work, OR separate `harness` and `model` fields:
 -- harness: "codex"
 -- model: "gpt-5.5"
@@ -97,6 +100,7 @@ def HEE.{ident} : Prop :=
 TASK_TEMPLATE = """import random
 
 FORMALIZER = "{formalizer}"
+# AFFILIATION = "<institution>"  # optional, recommended for display on the Contributors page
 # Use AGENT = "human" for pure human work, OR separate HARNESS and MODEL fields:
 # HARNESS = "codex"
 # MODEL = "gpt-5.5"

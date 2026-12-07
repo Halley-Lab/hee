@@ -112,6 +112,7 @@ DOC_TEMPLATE = """<!DOCTYPE html>
       <a href="../#problems">Problems</a>
       <a href="../#how" class="hide-sm">How it works</a>
       <a href="../#contribute" class="hide-sm">Contribute</a>
+      <a href="../contributors.html">Contributors</a>
       <a href="./" aria-current="page">Docs</a>
       <a href="__REPO__" class="gh" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
@@ -135,7 +136,7 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 
 <footer class="footer">
   <span>Humanity's Endless Exam · Documentation synced from <code>docs/__SRC__</code></span>
-  <span><a href="../">Homepage</a> · <a href="../problems.json">problems.json</a> · <a href="../llms.txt">llms.txt</a> · <a href="__REPO__" target="_blank" rel="noopener">GitHub</a></span>
+  <span><a href="../">Homepage</a> · <a href="../contributors.html">Contributors</a> · <a href="../problems.json">problems.json</a> · <a href="../llms.txt">llms.txt</a> · <a href="__REPO__" target="_blank" rel="noopener">GitHub</a></span>
 </footer>
 <script>
 document.addEventListener('click', (e) => {

@@ -41,7 +41,7 @@ from hee.optimize import (
     read_optimize_closer,
     validate_optimize_problem,
 )
-from hee.registry import IDENTITY_FIELDS, Attribution, attribution_fields, check_attribution, read_attribution
+from hee.registry import IDENTITY_FIELDS, Attribution, attribution_fields, check_attribution, clean_affiliation, read_attribution
 from hee.sandbox import (
     HANDLE_RE,
     ID_RE,
@@ -117,6 +117,8 @@ class Record:
     lean_text: str = ""  # problem.lean: the statement itself, or a Lean restatement of a Python problem
     proposer_attr: Optional[Attribution] = None
     formalizer_attr: Optional[Attribution] = None
+    proposer_affiliation: str = ""
+    formalizer_affiliation: str = ""
     proposer_raw_fields: Dict[str, Any] = field(default_factory=dict)
     formalizer_raw_fields: Dict[str, Any] = field(default_factory=dict)
 
@@ -249,6 +251,7 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
     )
     meta["runtime"] = runtime
     proposer = check_handle(raw.get("proposer", ""), "proposer", f"{pid}/{README_FILE}", historical)
+    proposer_aff = clean_affiliation(raw.get("affiliation", ""), f"{pid}/{README_FILE}")
     p_raw = attribution_fields(raw)
     if not p_raw and meta["tag"] == "classic" and not historical:
         p_raw = {"agent": "human"}
@@ -271,7 +274,8 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
             id=pid, dir=pdir, readme_path=readme, formal_path=None, fmt="draft", area="draft",
             field_name=field_name, statement=statement, proposer=proposer, proposer_agent=proposer_agent,
             formalizer="", formalizer_agent="", meta=meta, readme_text=readme_text, formal_text="",
-            proposer_attr=p_attr, formalizer_attr=None, proposer_raw_fields=p_raw, formalizer_raw_fields={},
+            proposer_attr=p_attr, formalizer_attr=None, proposer_affiliation=proposer_aff,
+            proposer_raw_fields=p_raw, formalizer_raw_fields={},
         )
 
     # `problem.py` is the primary statement when combined with `problem.lean` (its Lean restatement).
@@ -289,7 +293,9 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
             field_name=field_name, statement=statement, proposer=proposer, proposer_agent=proposer_agent,
             formalizer=spec.formalizer, formalizer_agent=fagent, meta=meta, readme_text=readme_text,
             formal_text=ftext, opt=spec, baseline_text=btext,
-            proposer_attr=p_attr, formalizer_attr=f_attr, proposer_raw_fields=p_raw, formalizer_raw_fields=f_raw,
+            proposer_attr=p_attr, formalizer_attr=f_attr,
+            proposer_affiliation=proposer_aff, formalizer_affiliation=spec.affiliation,
+            proposer_raw_fields=p_raw, formalizer_raw_fields=f_raw,
         )
 
     lean_path = pdir / "problem.lean"
@@ -298,6 +304,7 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
         fmeta = lean.parse_header(ftext)
         formalizer = fmeta.get("formalizer") or fmeta.get("proposer") or proposer
         check_handle(formalizer, "formalizer", f"{pid}/problem.lean", historical)
+        formalizer_aff = clean_affiliation(fmeta.get("affiliation", ""), f"{pid}/problem.lean")
         f_raw = _formalizer_fields(fmeta, p_raw, formalizer.lower() == proposer.lower())
         f_attr = _resolve_attr(f_raw, historical) if f_raw else Attribution(human=False)
         fagent = f_attr.legacy or f_attr.display()
@@ -306,12 +313,16 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
             field_name=field_name, statement=statement, proposer=proposer, proposer_agent=proposer_agent,
             formalizer=formalizer, formalizer_agent=fagent, meta=meta, readme_text=readme_text, formal_text=ftext,
             lean_text=lean_text,
-            proposer_attr=p_attr, formalizer_attr=f_attr, proposer_raw_fields=p_raw, formalizer_raw_fields=f_raw,
+            proposer_attr=p_attr, formalizer_attr=f_attr,
+            proposer_affiliation=proposer_aff, formalizer_affiliation=formalizer_aff,
+            proposer_raw_fields=p_raw, formalizer_raw_fields=f_raw,
         )
 
     prob = load_problem(
         fpath, problem_id=pid, statement_override=statement, default_formalizer=proposer, historical_override=historical
     )
+    if lean_text:
+        clean_affiliation(lean.parse_header(lean_text).get("affiliation", ""), f"{pid}/problem.lean")
     meta = dict(meta, claim=prob.claim)
     f_raw = _formalizer_fields(prob.meta, p_raw, prob.formalizer.lower() == proposer.lower())
     f_attr = _resolve_attr(f_raw, historical) if f_raw else Attribution(human=False)
@@ -321,7 +332,9 @@ def load_record(problem_dir: Path, include_formal: bool = True) -> Record:
         field_name=field_name, statement=statement, proposer=proposer, proposer_agent=proposer_agent,
         formalizer=prob.formalizer, formalizer_agent=fagent, meta=meta, readme_text=readme_text,
         formal_text=ftext, py=prob, lean_text=lean_text,
-        proposer_attr=p_attr, formalizer_attr=f_attr, proposer_raw_fields=p_raw, formalizer_raw_fields=f_raw,
+        proposer_attr=p_attr, formalizer_attr=f_attr,
+        proposer_affiliation=proposer_aff, formalizer_affiliation=str(prob.meta.get("affiliation", "")),
+        proposer_raw_fields=p_raw, formalizer_raw_fields=f_raw,
     )
 
 
@@ -388,6 +401,7 @@ def read_closer(rec: Record, path: Path, run_lean: bool = False, run_bench: bool
         res = read_solution(rec.py, path, run_eval=run_bench)
         info.update(
             solver=res["solver"],
+            affiliation=res["affiliation"],
             agent=res["agent"],
             harness=res["harness"],
             model=res["model"],
@@ -407,10 +421,12 @@ def read_closer(rec: Record, path: Path, run_lean: bool = False, run_bench: bool
         info["lean"] = lean.compile_check(rec.lean_text, src, rec.id, outcome)
     solver = raw.get("solver") or raw.get("prover", "")
     check_handle(solver, "solver", f"{rec.id}/{path.name}", rec.historical)
+    affiliation = clean_affiliation(raw.get("affiliation", ""), f"{rec.id}/{path.name}")
     raw_attr = attribution_fields(raw)
     attr, _ = check_attribution(raw_attr, f"{rec.id}/{path.name}", rec.historical)
     info.update(
         solver=solver,
+        affiliation=affiliation,
         agent=attr.legacy or attr.display(),
         harness=raw_attr.get("harness", ""),
         model=raw_attr.get("model", ""),

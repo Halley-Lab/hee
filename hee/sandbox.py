@@ -304,7 +304,15 @@ def check_handle(value: str, field_name: str, where: str, historical: bool = Fal
     return value
 
 
-from hee.registry import ATTRIBUTION_FIELDS, Attribution, attribution_fields, check_attribution, json_header_value, read_attribution
+from hee.registry import (
+    ATTRIBUTION_FIELDS,
+    Attribution,
+    attribution_fields,
+    check_attribution,
+    clean_affiliation,
+    json_header_value,
+    read_attribution,
+)
 
 _BAD_AGENT_VALUES = {"", "?", "tbd", "n/a", "none", "null", "unknown", "model or human"}
 _VAGUE_MODEL_KEYS = {
@@ -388,7 +396,7 @@ def parse_front_matter(text: str) -> Tuple[Dict[str, str], str]:
 def _extract_top_consts(tree: ast.Module, label: str) -> Dict[str, Any]:
     """Extract literal top-level assignments without executing code."""
     consts: Dict[str, Any] = {}
-    meta_keys = {"FORMALIZER", "PROPOSER", "CLAIM", "HISTORICAL", *(k.upper() for k in ATTRIBUTION_FIELDS)}
+    meta_keys = {"FORMALIZER", "PROPOSER", "AFFILIATION", "CLAIM", "HISTORICAL", *(k.upper() for k in ATTRIBUTION_FIELDS)}
     for node in tree.body:
         target_name = None
         val_node = None
@@ -442,12 +450,14 @@ def load_problem(
 
     formalizer = _str_var("FORMALIZER") or _str_var("PROPOSER") or default_formalizer
     check_handle(formalizer, "FORMALIZER", py_path.name, historical)
+    affiliation = clean_affiliation(consts.get("AFFILIATION", ""), py_path.name)
 
     claim = _str_var("CLAIM") or "forall"
     if claim not in CLAIMS:
         raise ValueError(f"{py_path.name}: CLAIM must be 'forall' or 'exists', got {claim!r}.")
     meta = {
         "claim": claim,
+        "affiliation": affiliation,
         **attribution_fields(consts, python=True),
         "historical": historical,
     }
@@ -750,8 +760,10 @@ def read_solution(problem: Problem, solution_path: Path, run_eval: bool = True) 
             raise ValueError(f"{name} is NOT {what} {problem.problem_id}.")
     raw_attr = attribution_fields(data)
     attr, _ = check_attribution(raw_attr, solution_path.name, problem.historical)
+    affiliation = clean_affiliation(data.get("affiliation", ""), solution_path.name)
     return {
         "solver": solver,
+        "affiliation": affiliation,
         "agent": attr.legacy or attr.display(),
         "harness": str(data.get("harness", "") or ""),
         "model": str(data.get("model", "") or ""),

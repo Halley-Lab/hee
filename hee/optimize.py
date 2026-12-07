@@ -35,7 +35,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from hee.registry import ATTRIBUTION_FIELDS, IDENTITY_FIELDS, attribution_fields, check_attribution
+from hee.registry import ATTRIBUTION_FIELDS, IDENTITY_FIELDS, attribution_fields, check_attribution, clean_affiliation
 from hee.sandbox import check_handle
 
 TASK_FILE = "task.py"
@@ -145,6 +145,7 @@ class OptimizeSpec:
     timing_groups: Tuple[str, ...] = ()
     harness: str = ""
     model: str = ""
+    affiliation: str = ""
     attribution_fields: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -170,7 +171,7 @@ def _const_map(tree: ast.Module) -> Dict[str, Any]:
         try:
             out[name] = ast.literal_eval(node.value)
         except (ValueError, TypeError, SyntaxError) as exc:
-            if name in ATTRIBUTION_CONSTANTS:
+            if name in ATTRIBUTION_CONSTANTS or name == "AFFILIATION":
                 raise ValueError(f"{name} must be a literal constant.") from exc
     return out
 
@@ -323,6 +324,9 @@ def load_optimize_spec(
 
     formalizer = str(task_consts.get("FORMALIZER") or base_consts.get("FORMALIZER") or default_formalizer).strip()
     check_handle(formalizer, "FORMALIZER", f"{problem_id}/{TASK_FILE}", historical)
+    task_aff = clean_affiliation(task_consts.get("AFFILIATION", ""), f"{problem_id}/{TASK_FILE}")
+    base_aff = clean_affiliation(base_consts.get("AFFILIATION", ""), f"{problem_id}/{BASELINE_FILE}")
+    affiliation = task_aff or base_aff
     task_attr = attribution_fields(task_consts, python=True)
     src_consts = task_consts if any(k in task_attr for k in (*IDENTITY_FIELDS, "runs")) else base_consts
     harness = str(src_consts.get("HARNESS") or "").strip()
@@ -346,6 +350,7 @@ def load_optimize_spec(
         timing_groups=timing_groups,
         harness=harness,
         model=model,
+        affiliation=affiliation,
         attribution_fields={**attribution_fields(src_consts, python=True), **task_attr},
     )
 
@@ -355,11 +360,13 @@ def parse_solution_meta(source: str, label: str, historical: bool = False) -> Di
     consts = _const_map(tree)
     solver = str(consts.get("SOLVER", "")).strip()
     check_handle(solver, "SOLVER", label, historical)
+    affiliation = clean_affiliation(consts.get("AFFILIATION", ""), label)
     raw_attr = attribution_fields(consts, python=True)
     attr, _ = check_attribution(raw_attr, label, historical)
     method = str(consts.get("METHOD", "")).strip()
     return {
         "solver": solver,
+        "affiliation": affiliation,
         "harness": str(consts.get("HARNESS", "") or "").strip(),
         "model": str(consts.get("MODEL", "") or "").strip(),
         "agent": attr.legacy or attr.display(),
@@ -378,7 +385,7 @@ def fingerprint_optimize(spec: OptimizeSpec) -> str:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         if tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant):
             tree.body = tree.body[1:]
-        metadata = ATTRIBUTION_CONSTANTS | {"FORMALIZER", "PROPOSER"}
+        metadata = ATTRIBUTION_CONSTANTS | {"FORMALIZER", "PROPOSER", "AFFILIATION"}
         tree.body = [node for node in tree.body if assigned_name(node) not in metadata]
         parts.append(ast.dump(tree, include_attributes=False))
     return hashlib.sha256("\n---\n".join(parts).encode("utf-8")).hexdigest()[:24]
@@ -833,6 +840,7 @@ def read_optimize_closer(spec: OptimizeSpec, path: Path, run_bench: bool = True)
         "path": path,
         "kind": path.name,
         "solver": meta["solver"],
+        "affiliation": meta["affiliation"],
         "harness": meta["harness"],
         "model": meta["model"],
         "agent": meta["agent"],

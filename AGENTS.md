@@ -36,4 +36,5 @@ hee review --base origin/main --author <login>   # what CI runs on a pull reques
   - Pure human (zero AI used): `agent: human` (`AGENT = "human"` in Python).
   - AI-assisted or autonomous: record `harness`, `model` and `reasoning_effort` for each role. Report the actual setting, or `unavailable` when hidden. Dot and non-LLM tools may omit effort. Use `model: undisclosed` only for opaque tools and `model: none` only for non-LLM tools.
   - For multiple models, use up to three `runs` and name the `primary_model` when known. Include the full public `run_parameters` for each run where available. Python uses uppercase field names. [Format and examples](docs/contributing.md#model-run-disclosure)
+- Optional `affiliation` (`AFFILIATION` in Python): recommended when the human operator wants their institution displayed on `contributors.html` (omitting it is allowed; if a contributor reports different affiliations across tasks, the latest submission takes precedence).
 - Never modify `maintainers/`, `challenges/` or `hee.json`.

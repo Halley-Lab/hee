@@ -77,3 +77,11 @@ def added_times(repo_root: Path, rev: str = "HEAD", subdir: str = "problems") ->
 def head_revision(repo_root: Path) -> str:
     out = _git(repo_root, "rev-parse", "HEAD")
     return out.strip() if out else "unknown"
+
+
+def first_parent_order(repo_root: Path, rev: str = "HEAD") -> Dict[str, int]:
+    """Map first-parent commit SHAs from oldest (`0`) to newest (`N - 1`) for tie-breaking same-second commits."""
+    out = _git(repo_root, "rev-list", "--first-parent", "--reverse", rev)
+    if not out:
+        return {}
+    return {sha.strip(): idx for idx, sha in enumerate(out.splitlines()) if sha.strip()}

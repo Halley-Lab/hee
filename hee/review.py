@@ -62,6 +62,22 @@ def _same(a: str, b: str) -> bool:
     return a.lstrip("@").lower() == b.lstrip("@").lower()
 
 
+def _recommend_affiliation(handle: str, current_aff: str, snap: Any, where: str, notes: List[str]) -> None:
+    if current_aff or not handle:
+        return
+    if snap:
+        known = next(
+            (c.get("affiliation", "") for c in snap.get("contributors", ()) if _same(c.get("handle", ""), handle)),
+            "",
+        )
+        if known:
+            return
+    notes.append(
+        f"{where}: optional `affiliation` (`AFFILIATION` in Python) not set — recommended if you would like your "
+        "institution displayed on the Contributors page."
+    )
+
+
 def review_changes(
     repo_root: Path, base: str, baseline_steps: int = 5000, author: str = ""
 ) -> Tuple[List[str], List[str]]:
@@ -239,6 +255,11 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
         if not rec.is_draft and rec.formal_path is not None:
             _, f_warns = check_attribution(rec.formalizer_raw_fields, f"{pid}/{rec.formal_path.name}", strict=True)
             notes.extend(f_warns)
+        same_author = bool(rec.formalizer) and _same(rec.proposer, rec.formalizer)
+        eff_prop_aff = (rec.proposer_affiliation or rec.formalizer_affiliation) if same_author else rec.proposer_affiliation
+        _recommend_affiliation(rec.proposer, eff_prop_aff, snap, f"problems/{pid}", notes)
+        if rec.formalizer and not same_author:
+            _recommend_affiliation(rec.formalizer, rec.formalizer_affiliation, snap, f"problems/{pid}/{rec.formal_path.name}", notes)
     if (rec.historical or rec.meta.get("imported")) and not privileged:
         raise ValueError("only maintainers add archive (historical) or bulk-imported problems.")
     closers_added = added_set & set(CLOSER_FILES)
@@ -285,6 +306,7 @@ def _review_formalization(pdir, pid, added_set, records, snap, author, privilege
     if not rec.historical and rec.formal_path is not None:
         _, f_warns = check_attribution(rec.formalizer_raw_fields, f"{pid}/{rec.formal_path.name}", strict=True)
         notes.extend(f_warns)
+        _recommend_affiliation(rec.formalizer, rec.formalizer_affiliation, snap, f"problems/{pid}/{rec.formal_path.name}", notes)
     if TASK_FILE in added_set or BASELINE_FILE in added_set:
         if added_set != {TASK_FILE, BASELINE_FILE}:
             raise ValueError(f"optimization formalizations must add `{TASK_FILE}` and `{BASELINE_FILE}` together.")
@@ -351,6 +373,7 @@ def _review_closer(repo_root, pdir, pid, prior, added_set, snap, author, privile
     if not rec.historical:
         _, c_warns = check_attribution(info["raw_attribution"], f"{pid}/{cname}", strict=True)
         notes.extend(c_warns)
+        _recommend_affiliation(info["solver"], info.get("affiliation", ""), snap, f"problems/{pid}/{cname}", notes)
     if author and not privileged and not _same(info["solver"], author):
         raise ValueError(f"solver {info['solver']} does not match the pull-request author @{author.lstrip('@')}.")
     if rec.tag == "original" and (_same(info["solver"], rec.proposer) or (rec.formalizer and _same(info["solver"], rec.formalizer))):

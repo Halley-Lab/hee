@@ -38,11 +38,33 @@ _QUALIFIER_RE = re.compile(
 _PAREN_MODEL_RE = re.compile(r"^([^(]+?)\s*\(([^()]+)\)$")
 _HUMAN_TOKENS = {"human", "pure human", "hand computation"}
 _BAD_VALUES = {"", "?", "tbd", "n/a", "none", "null", "unknown", "model or human"}
+_BAD_AFFILIATIONS = {"?", "tbd", "todo", "n/a", "none", "null", "unknown", "your university or lab"}
 
 FORMS_HINT = (
     "use either 'agent: human' (if no AI was used) or report each AI harness/model pair in 'runs' or separate fields "
     "(e.g. harness: \"codex\", model: \"gpt-5.5\"; or HARNESS = \"codex\", MODEL = \"gpt-5.5\")"
 )
+
+
+def clean_affiliation(val: Any, where: str) -> str:
+    """Validate optional contributor `affiliation` (`""` when omitted)."""
+    if val is None or val == "":
+        return ""
+    if not isinstance(val, str):
+        raise ValueError(f"{where}: 'affiliation' must be a string (or omit it).")
+    if "\n" in val or "\r" in val:
+        raise ValueError(f"{where}: 'affiliation' must be a single line of at most 120 characters.")
+    clean = " ".join(val.split())
+    if not clean:
+        return ""
+    if len(clean) > 120:
+        raise ValueError(f"{where}: 'affiliation' must be a single line of at most 120 characters.")
+    low = clean.lower()
+    if low in _BAD_AFFILIATIONS or "todo" in low or (clean.startswith("<") and clean.endswith(">")):
+        raise ValueError(
+            f"{where}: invalid placeholder affiliation {clean!r}; enter your institution or omit 'affiliation'."
+        )
+    return clean
 
 
 def attribution_fields(source: Mapping[str, Any], *, python: bool = False) -> Dict[str, Any]:

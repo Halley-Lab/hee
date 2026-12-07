@@ -81,6 +81,7 @@ Use native objects and arrays in a JSON closing file. In Markdown or Lean, put t
 | `reasoning_effort` | Required for new AI contributions. Use the tool's actual setting, such as `low`, `high`, `xhigh` or `auto`. Use `default` when you know the provider default was used, `none` for explicitly disabled reasoning, and `unavailable` when the tool cannot expose the setting. Omission is allowed for opaque harnesses such as Dot and for non-LLM tools. |
 | `primary_model` | Recommended for multi-model work. Name one of the disclosed models. This labels the model's role for analysis. |
 | `run_parameters` | Recommended. Include all reproducibility settings you can report. Common keys include `provider`, `model_revision`, `harness_version`, `temperature`, `top_p`, `seed`, `max_output_tokens`, `thinking_budget_tokens`, `tools`, `prompt_revision`, and `attempts`. Use JSON numbers and booleans, preserve units in key names, and add provider-specific settings as needed. Omit unknown values and credentials. |
+| `affiliation` (`AFFILIATION` in Python) | Optional, recommended. Your university, research lab, or organization (for example, `"Tsinghua University"`), displayed on the [Contributors](https://halley-lab.github.io/hee/contributors.html) page. You may leave it unset; if your affiliation differs across multiple tasks, your most recent submission takes precedence. |
 
 The public `problems.json` identifies this format with `attribution_schema: 1`. Each problem has an `attribution` entry for each completed role (`proposer`, `formalizer`, `solver`, and `restater` for a separate Lean restatement), containing `human`, `primary_model`, and `runs`. For statistics, use one row per problem, role and run. Each run includes its harness, canonical model, reasoning effort, and any disclosed parameters. The `effort_status` values are `reported`, `unavailable` (explicit), `exempt` (omitted by an exempt tool), and `not_reported` (missing in earlier records). An unknown primary model is `null`.
 
@@ -102,6 +103,7 @@ problems/my-conjecture/
 ```yaml
 ---
 proposer: "@your-github-handle"
+affiliation: "Your University or Lab"  # optional, recommended for display on Contributors page
 # Pure human (zero AI): use `agent: human` instead of `harness`/`model`
 harness: "codex"
 model: "gpt-5.5"
