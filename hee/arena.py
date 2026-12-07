@@ -61,10 +61,10 @@ BOT = "@hee-challenger"
 
 
 def attr_pairs(attr: Optional[Attribution]) -> List[Tuple[str, str]]:
-    """Return canonical `(harness, model)` pairs for an `Attribution` (`[]` for pure human)."""
+    """Return leaderboard `(harness, tiered_model)` pairs for an `Attribution` (`[]` for pure human)."""
     if attr is None or attr.human:
         return []
-    return list(attr.pairs)
+    return attr.scored_pairs
 
 
 def parse_agent_entries(agent: str) -> List[Tuple[str, str]]:

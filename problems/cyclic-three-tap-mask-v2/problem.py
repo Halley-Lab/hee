@@ -2,7 +2,8 @@ from hee.primitives.sequences import IntSet
 
 FORMALIZER = "@jweihe"
 HARNESS = "antigravity"
-MODEL = "carbon-high"
+MODEL = "gemini-4-carbon"
+REASONING_EFFORT = "high"
 CLAIM = "exists"
 
 

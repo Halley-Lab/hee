@@ -2,6 +2,7 @@
 formalizer: "@jweihe"
 harness: "codex"
 model: "gpt-6.2-astra"
+reasoning_effort: "high"
 -/
 import Mathlib
 

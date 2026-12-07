@@ -2,7 +2,8 @@ import numpy as np
 
 FORMALIZER = "@jweihe"
 HARNESS = "antigravity"
-MODEL = "carbon-high"
+MODEL = "gemini-4-carbon"
+REASONING_EFFORT = "high"
 MODE = "speedup"
 TARGET = 8.0
 CASES = 4

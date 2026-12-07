@@ -46,11 +46,8 @@
     }
   },
   "models": {
-    "carbon": {
-      "aliases": []
-    },
-    "gemini-4-carbon-high": {
-      "aliases": ["carbon-high"]
+    "gemini-4-carbon": {
+      "aliases": ["gemini 4 carbon", "carbon"]
     },
     "gemini-4-neon": {
       "aliases": ["gemini 4 neon"]

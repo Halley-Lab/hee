@@ -24,7 +24,7 @@ AMBIGUOUS = object()
 # Explicit historical attribution mappings checked BEFORE alias canonicalization so
 # ambiguous values like `chatgpt-dot/gpt-6.2-sol` are never silently rewritten.
 EXPLICIT_MAP: Dict[str, object] = {
-    "gemini": ("antigravity", "gemini-4-carbon-high"),
+    "gemini": ("antigravity", "gemini-4-carbon"),
     "openai codex": ("codex", "gpt-6.2-astra"),
     "openai dot (ai-assisted)": ("dot", "undisclosed"),
     "chatgpt/openai-dot": ("dot", "undisclosed"),

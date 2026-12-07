@@ -1,7 +1,8 @@
 /-
 formalizer: "@jweihe"
 harness: "antigravity"
-model: "carbon-high"
+model: "gemini-4-carbon"
+reasoning_effort: "high"
 -/
 import Mathlib
 

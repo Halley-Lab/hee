@@ -3,6 +3,7 @@ from hee.primitives.sequences import IntSet
 FORMALIZER = "@jweihe"
 HARNESS = "codex"
 MODEL = "gpt-6.2-astra"
+REASONING_EFFORT = "high"
 CLAIM = "exists"
 
 

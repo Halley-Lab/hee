@@ -3,7 +3,8 @@ import random
 
 FORMALIZER = "@jweihe"
 HARNESS = "antigravity"
-MODEL = "carbon-high"
+MODEL = "gemini-4-carbon"
+REASONING_EFFORT = "high"
 MODE = "minimize"
 TARGET = 0.044
 CASES = 6

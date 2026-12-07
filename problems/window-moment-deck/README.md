@@ -2,6 +2,7 @@
 proposer: "@jweihe"
 harness: "codex"
 model: "gpt-6.2-astra"
+reasoning_effort: "high"
 field: combinatorial reconstruction
 ---
 Can a circular permutation of the integers from 0 to n−1, for n ≥ 5, be reconstructed up to rotation and reversal from the first two power sums of each three-position window?

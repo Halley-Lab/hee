@@ -2,6 +2,7 @@
 proposer: "@jweihe"
 harness: "codex"
 model: "gpt-6.2-astra"
+reasoning_effort: "high"
 field: additive combinatorics
 ---
 Can 14 marked positions on a ring of 31 positions realize every nonzero stride of a three-tap sampler after any single marked position fails?

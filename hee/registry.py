@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,47}$")
 RESERVED_MODELS = ("none", "undisclosed")
+NON_TIER_EFFORTS = frozenset({"", "unavailable", "default", "none", "auto"})
+EFFORT_SUFFIX_RE = re.compile(r"-(?:minimal|low|medium|high|xhigh|extended)$")
 IDENTITY_FIELDS = ("harness", "model", "agent")
 RUN_FIELDS = ("reasoning_effort", "primary_model", "run_parameters")
 ATTRIBUTION_FIELDS = (*IDENTITY_FIELDS, *RUN_FIELDS, "runs")
@@ -138,6 +140,14 @@ def is_scored_model(model: str) -> bool:
     return bool(m) and m not in RESERVED_MODELS and m not in _HUMAN_TOKENS
 
 
+def format_model_tier(model: str, effort: Optional[str]) -> str:
+    """Format a `(model, reasoning_effort)` slot for leaderboard ranking (`model (effort)` when a tier is set)."""
+    e = (effort or "").strip().lower()
+    if not model or not is_scored_model(model) or e in NON_TIER_EFFORTS:
+        return model
+    return f"{model} ({e})"
+
+
 @dataclass(frozen=True)
 class Attribution:
     human: bool
@@ -169,6 +179,16 @@ class Attribution:
         return tuple(zip(self.harnesses, self.models))
 
     @property
+    def scored_pairs(self) -> List[Tuple[str, str]]:
+        if self.human:
+            return []
+        out: List[Tuple[str, str]] = []
+        for idx, (h, m) in enumerate(self.pairs):
+            eff = self.reasoning_efforts[idx] if idx < len(self.reasoning_efforts) else None
+            out.append((h, format_model_tier(m, eff)))
+        return out
+
+    @property
     def is_ai(self) -> bool:
         if self.human:
             return False
@@ -178,7 +198,7 @@ class Attribution:
 
     @property
     def scored_models(self) -> List[str]:
-        return [m for _, m in self.pairs if is_scored_model(m)]
+        return [tm for _, tm in self.scored_pairs if is_scored_model(tm)]
 
     @property
     def scored_harnesses(self) -> List[str]:
@@ -187,9 +207,9 @@ class Attribution:
     def display(self) -> str:
         if self.human:
             return "human"
-        if self.pairs:
+        if self.scored_pairs:
             parts = []
-            for h, m in self.pairs:
+            for h, m in self.scored_pairs:
                 if h and m:
                     parts.append(f"{h}/{m}")
                 elif h:
@@ -202,10 +222,10 @@ class Attribution:
     def badges(self) -> List[str]:
         if self.human:
             return ["human"]
-        if not self.pairs:
+        if not self.scored_pairs:
             return []
         out: List[str] = []
-        for h, m in self.pairs:
+        for h, m in self.scored_pairs:
             if h and m and h.lower() != m.lower():
                 out.append(f"{h}/{m}")
             else:
@@ -357,7 +377,7 @@ def _with_run_settings(attr: Attribution, fields: Mapping[str, Any], where: str,
 
     if primary:
         primary, _ = canonical("model", primary)
-        if primary not in attr.scored_models:
+        if primary not in [m for _, m in attr.pairs if is_scored_model(m)]:
             raise ValueError(f"{where}: primary_model must name a disclosed model in this contribution.")
 
     configs = []
@@ -532,6 +552,11 @@ def check_attribution(
             if not SLUG_RE.fullmatch(m_slug):
                 raise ValueError(
                     f"{where}: model {m_raw!r} must be a lowercase slug matching `^[a-z0-9][a-z0-9._-]{{1,47}}$`; {FORMS_HINT}."
+                )
+            if strict and not legacy_migration and EFFORT_SUFFIX_RE.search(m_slug):
+                raise ValueError(
+                    f"{where}: model {m_raw!r} embeds a reasoning-effort suffix; "
+                    "put the base model in 'model' and the setting in 'reasoning_effort'."
                 )
             if strict and not m_known:
                 if not any(ch.isdigit() or ch == "-" for ch in m_slug):
