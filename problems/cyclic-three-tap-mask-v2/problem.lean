@@ -1,5 +1,6 @@
 /-
 formalizer: "@jweihe"
+affiliation: "Halley-Lab"
 harness: "antigravity"
 model: "gemini-4-carbon"
 reasoning_effort: "high"

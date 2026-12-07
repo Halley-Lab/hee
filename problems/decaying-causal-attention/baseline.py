@@ -1,6 +1,7 @@
 import numpy as np
 
 FORMALIZER = "@jweihe"
+AFFILIATION = "Halley-Lab"
 HARNESS = "antigravity"
 MODEL = "carbon-high"
 

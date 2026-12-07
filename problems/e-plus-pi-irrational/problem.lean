@@ -1,5 +1,6 @@
 /-
 formalizer: "@jweihe"
+affiliation: "Halley-Lab"
 agent: human
 -/
 import Mathlib

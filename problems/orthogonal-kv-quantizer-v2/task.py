@@ -2,6 +2,7 @@ import math
 import random
 
 FORMALIZER = "@jweihe"
+AFFILIATION = "Halley-Lab"
 HARNESS = "antigravity"
 MODEL = "gemini-4-carbon"
 REASONING_EFFORT = "high"

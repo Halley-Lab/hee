@@ -1,6 +1,7 @@
 import math
 
 FORMALIZER = "@jweihe"
+AFFILIATION = "Halley-Lab"
 HARNESS = "antigravity"
 MODEL = "carbon-high"
 

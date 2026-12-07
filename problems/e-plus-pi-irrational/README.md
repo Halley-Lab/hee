@@ -1,5 +1,6 @@
 ---
 proposer: "@jweihe"
+affiliation: "Halley-Lab"
 agent: human
 field: number theory
 tag: classic

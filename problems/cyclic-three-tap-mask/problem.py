@@ -1,6 +1,7 @@
 from hee.primitives.sequences import IntSet
 
 FORMALIZER = "@jweihe"
+AFFILIATION = "Halley-Lab"
 HARNESS = "codex"
 MODEL = "gpt-6.2-astra"
 REASONING_EFFORT = "high"

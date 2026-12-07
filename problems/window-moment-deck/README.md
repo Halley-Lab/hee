@@ -1,5 +1,6 @@
 ---
 proposer: "@jweihe"
+affiliation: "Halley-Lab"
 harness: "codex"
 model: "gpt-6.2-astra"
 reasoning_effort: "high"

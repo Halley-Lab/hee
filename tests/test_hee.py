@@ -2361,9 +2361,17 @@ class ContributorsAndAffiliationTests(unittest.TestCase):
             self.assertIn("Tsinghua University", c_full)
             self.assertNotIn("Peking University", c_full)
             self.assertIn("ETH Zurich", c_full)
+            self.assertNotIn("Optional affiliation:", c_full)
             api = json.loads((out_full / "problems.json").read_text(encoding="utf-8"))
             self.assertEqual(len(api["contributors"]), 6)
             self.assertEqual(len(api["institutions"]), 4)
+
+            # @jweihe is always pinned first on the Contributors page regardless of point totals.
+            r_jw = DRAFT_README.replace("@dave", "@jweihe").replace("order n", "order jw")
+            repo.add_problem("draft-jweihe", r_jw)
+            repo.commit("jweihe draft", when="2026-03-05T12:00:00Z")
+            snap_jw = load_arena_snapshot(repo.root, as_of="2026-03-06T00:00:00Z")
+            self.assertEqual(snap_jw["contributors"][0]["handle"], "@jweihe")
 
             # 5) Review hint: non-blocking tip when a new contributor omits affiliation; suppressed when set or already known.
             repo.git("checkout", "-q", "-b", "pr-new")

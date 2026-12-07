@@ -695,6 +695,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         )
     contributors.sort(
         key=lambda c: (
+            0 if c["handle"].lower() == "@jweihe" else 1,
             -float(c["points"]),
             -(c["proposed"] + c["formalized"] + c["solved"]),
             c["handle"].lower(),

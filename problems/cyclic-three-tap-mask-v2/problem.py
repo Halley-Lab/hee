@@ -1,6 +1,7 @@
 from hee.primitives.sequences import IntSet
 
 FORMALIZER = "@jweihe"
+AFFILIATION = "Halley-Lab"
 HARNESS = "antigravity"
 MODEL = "gemini-4-carbon"
 REASONING_EFFORT = "high"

@@ -65,10 +65,7 @@ CONTRIBUTORS_TEMPLATE = """<!DOCTYPE html>
   .institution-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
   .institution-grid li { display: flex; align-items: center; justify-content: center; text-align: center; padding: 12px 16px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); font-family: var(--serif); font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.35; }
 
-  .affil-note { margin-top: 36px; padding: 14px 18px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; color: var(--muted); line-height: 1.6; }
-  .affil-note b { color: var(--text); font-weight: 600; }
-
-  .team-cta { margin-top: 16px; padding: 18px 22px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--card); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; font-size: 14.5px; }
+  .team-cta { margin-top: 48px; padding: 18px 22px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--card); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; font-size: 14.5px; }
   .team-cta > span { color: var(--muted); }
   .team-cta a { font-weight: 600; color: var(--accent); }
   .team-cta a:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -107,10 +104,6 @@ CONTRIBUTORS_TEMPLATE = """<!DOCTYPE html>
   __TEAM_GRID__
 
   __INSTITUTIONS__
-
-  <div class="affil-note">
-    <b>Optional affiliation:</b> you may include <code>affiliation: "Your University or Lab"</code> (or <code>AFFILIATION = "..."</code> in Python) in any problem, formalization, or solution file so your institution can be displayed here. Omitting it is completely fine; if your affiliation differs across tasks, your most recent submission takes precedence.
-  </div>
 
   <div class="team-cta">
     <span>Want to see your name here?</span>
