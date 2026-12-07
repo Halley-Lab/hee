@@ -3,18 +3,18 @@
 LOGO_SVG = (
     '<svg viewBox="0 0 256 256" aria-hidden="true">'
     '<rect width="256" height="256" rx="48" fill="#121211"/>'
-    '<path d="M28.5 128C28.5 97 51.5 74 79.1 74C119.4 74 136.6 182 176.9 182C204.5 182 227.5 159 227.5 128C227.5 97 204.5 74 176.9 74C136.6 74 119.4 182 79.1 182C51.5 182 28.5 159 28.5 128Z" fill="none" stroke="#ffffff" stroke-width="27" stroke-linecap="round"/>'
-    '<path d="M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4" fill="none" stroke="#121211" stroke-width="33"/>'
-    '<path d="M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4" fill="none" stroke="#ffffff" stroke-width="27" stroke-linecap="round"/>'
+    '<path d="M48.4 128C48.4 103.2 66.8 84.8 88.9 84.8C121.1 84.8 134.9 171.2 167.1 171.2C189.2 171.2 207.6 152.8 207.6 128C207.6 103.2 189.2 84.8 167.1 84.8C134.9 84.8 121.1 171.2 88.9 171.2C66.8 171.2 48.4 152.8 48.4 128Z" fill="none" stroke="#ffffff" stroke-width="21" stroke-linecap="round"/>'
+    '<path d="M112.4 101.3C123.3 116.6 132.7 139.4 143.6 154.7" fill="none" stroke="#121211" stroke-width="25.4"/>'
+    '<path d="M112.4 101.3C123.3 116.6 132.7 139.4 143.6 154.7" fill="none" stroke="#ffffff" stroke-width="21" stroke-linecap="round"/>'
     "</svg>"
 )
 
 FAVICON_TAGS = (
     '<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 256 256\'%3E'
     "%3Crect width='256' height='256' rx='48' fill='%23121211'/%3E"
-    "%3Cpath d='M28.5 128C28.5 97 51.5 74 79.1 74C119.4 74 136.6 182 176.9 182C204.5 182 227.5 159 227.5 128C227.5 97 204.5 74 176.9 74C136.6 74 119.4 182 79.1 182C51.5 182 28.5 159 28.5 128Z' fill='none' stroke='white' stroke-width='27' stroke-linecap='round'/%3E"
-    "%3Cpath d='M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4' fill='none' stroke='%23121211' stroke-width='33'/%3E"
-    "%3Cpath d='M104.8 89.6C121.3 110.1 134.7 145.9 151.2 166.4' fill='none' stroke='white' stroke-width='27' stroke-linecap='round'/%3E"
+    "%3Cpath d='M48.4 128C48.4 103.2 66.8 84.8 88.9 84.8C121.1 84.8 134.9 171.2 167.1 171.2C189.2 171.2 207.6 152.8 207.6 128C207.6 103.2 189.2 84.8 167.1 84.8C134.9 84.8 121.1 171.2 88.9 171.2C66.8 171.2 48.4 152.8 48.4 128Z' fill='none' stroke='white' stroke-width='21' stroke-linecap='round'/%3E"
+    "%3Cpath d='M112.4 101.3C123.3 116.6 132.7 139.4 143.6 154.7' fill='none' stroke='%23121211' stroke-width='25.4'/%3E"
+    "%3Cpath d='M112.4 101.3C123.3 116.6 132.7 139.4 143.6 154.7' fill='none' stroke='white' stroke-width='21' stroke-linecap='round'/%3E"
     '%3C/svg%3E" />\n'
     '<link rel="apple-touch-icon" href="https://halley-lab.github.io/brand/halley-lab-logo-dark.png" />'
 )
