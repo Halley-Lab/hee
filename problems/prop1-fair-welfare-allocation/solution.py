@@ -5,6 +5,7 @@ import scipy.sparse as sp
 SOLVER = "@2018cx"
 HARNESS = "chatgpt"
 MODEL = "gpt-6.2-sol"
+REASONING_EFFORT = "unavailable"
 METHOD = "LP reduced-cost screening, restricted 0-1 optimization, and PROP1-safe welfare polishing"
 
 

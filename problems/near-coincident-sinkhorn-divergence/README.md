@@ -1,7 +1,7 @@
 ---
 proposer: "@2018cx"
 harness: "dot"
-model: "gpt-6.2-sol"
+model: "undisclosed"
 field: optimization
 ---
 

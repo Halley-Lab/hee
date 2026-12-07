@@ -7,7 +7,7 @@ from scipy.spatial import cKDTree
 
 FORMALIZER = "@2018cx"
 HARNESS = "dot"
-MODEL = "gpt-6.2-sol"
+MODEL = "undisclosed"
 
 def seed_arcs(x, y, a, b, k):
     n, m = len(a), len(b)

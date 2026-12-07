@@ -5,7 +5,7 @@ from scipy.linalg import solve as linsolve
 
 FORMALIZER = "@2018cx"
 HARNESS = "dot"
-MODEL = "gpt-6.2-sol"
+MODEL = "undisclosed"
 
 def match(a,b,x,y):
    pa=a.copy()

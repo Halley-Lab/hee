@@ -5,7 +5,7 @@ from scipy.spatial.distance import cdist
 
 FORMALIZER = "@2018cx"
 HARNESS = "dot"
-MODEL = "gpt-6.2-sol"
+MODEL = "undisclosed"
 MODE = "speedup"
 TARGET = 10.0
 CASES = 8

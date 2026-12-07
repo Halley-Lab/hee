@@ -3,6 +3,7 @@ import numpy as np
 SOLVER = "@2018cx"
 HARNESS = "chatgpt"
 MODEL = "gpt-6.2-sol"
+REASONING_EFFORT = "unavailable"
 METHOD = "Spectral whitening, block-posterior expectation propagation, and row-projected alternating one- and two-block exact search."
 
 

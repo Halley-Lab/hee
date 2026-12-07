@@ -3,6 +3,7 @@ import numpy as np
 SOLVER = "@2018cx"
 HARNESS = "chatgpt"
 MODEL = "gpt-6.2-sol"
+REASONING_EFFORT = "unavailable"
 METHOD = "Deterministic multistart fractional-density greedy with exact log-det marginals and destroy-and-repair local search."
 
 

@@ -5,7 +5,7 @@ from decimal import Decimal, Context, ROUND_HALF_EVEN
 
 FORMALIZER = "@2018cx"
 HARNESS = "dot"
-MODEL = "gpt-6.2-sol"
+MODEL = "undisclosed"
 MODE = "speedup"
 TARGET = 10.0
 CASES = 3
