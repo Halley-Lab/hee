@@ -20,6 +20,8 @@ DEFAULTS: Dict[str, Any] = {
     "base_points_cap": 5,
     "solver_base_points": 1,
     "solver_base_cap": 5,
+    # Before a maintainer reviews and `accept`s an original problem into the benchmark, survival points cap here (tier 1).
+    "unreviewed_max_points": 5,
     # An original problem open this many days (tier 1) becomes a benchmark candidate (one maintainer review).
     "benchmark_days": 5,
     # New problem folders a person may add in any 7-day window (drafts included).
@@ -39,7 +41,7 @@ DEFAULTS: Dict[str, Any] = {
     "llm_review": {"model": "", "max_per_pr": 3},
 }
 
-DECISION_ACTIONS = ("accept", "void")
+DECISION_ACTIONS = ("accept", "void", "shelve")
 
 
 def load_config(repo_root: Path) -> Dict[str, Any]:
@@ -59,9 +61,11 @@ def load_decisions(repo_root: Path) -> List[Dict[str, Any]]:
     """Maintainer rulings, one row per problem and action:
 
     * `{"id": "my-conjecture", "action": "accept", "reviewer": "@jweihe", "date": "2027-01-05"}`: a candidate passed
-      the one-time review (meaning, formalization, closing rule, originality) and enters the benchmark.
+      the one-time review (meaning, formalization, closing rule, originality) and enters the benchmark (unlocking >5 pts).
+    * `{"id": "my-conjecture", "action": "shelve", "reviewer": "@jweihe", "note": "..."}`: a reviewed candidate is not
+      admitted to the benchmark and stays permanently capped at `unreviewed_max_points` (5 pts, tier 1) unless later accepted.
     * `{"id": "my-conjecture", "action": "void", "reporter": "@dave", "reason": "...", "ref": "#12"}`: the problem
-      is withdrawn (a known result, an unfaithful formalization, or a benchmark bug) and earns nothing.
+      is withdrawn (a known result, an unfaithful formalization, or an unattainable/flawed benchmark) and earns nothing.
     """
     path = repo_root / "maintainers" / "decisions.json"
     if not path.exists():

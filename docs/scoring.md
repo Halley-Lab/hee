@@ -1,17 +1,19 @@
 # Scoring
 
 Points belong to a problem, and everyone who made it is credited with that number. A formalized original problem
-earns **a point a day for its first 5 days**; after that its points move in steps, worth `n` points from day `n`:
+earns **a point a day for its first 5 days (capped at 5 points, tier 1, until accepted into the benchmark)**; once a
+maintainer accepts the problem into the benchmark (`hee accept`), its points unlock the higher steps, worth `n` points
+from day `n`:
 
-| Days open | Points | Difficulty tier |
-| --- | --- | --- |
-| under 1 | **1** (base floor) | none |
-| 1 to 5 | +0.5 for every 12 hours (1 to 4.5) | none |
-| 5 to 10 | **5** | 1 |
-| 10 to 20 | **10** | 2 |
-| 20 to 30 | **20** | 3 |
-| 30 to 50 | **30** | 4 |
-| 50 or more | **50**, the maximum | 5 |
+| Days open | Points | Difficulty tier | Requires benchmark `accept`? |
+| --- | --- | --- | --- |
+| under 1 | **1** (base floor) | none | no |
+| 1 to 5 | +0.5 for every 12 hours (1 to 4.5) | none | no |
+| 5 to 10 | **5** | 1 | no (pre-`accept` cap) |
+| 10 to 20 | **10** | 2 | **yes** |
+| 20 to 30 | **20** | 3 | **yes** |
+| 30 to 50 | **30** | 4 | **yes** |
+| 50 or more | **50**, the maximum | 5 | **yes** |
 
 The tier is how long the problem survived; for an open problem it is the tier reached so far.
 
@@ -55,14 +57,17 @@ trivial variants are merged into the earlier problem or voided.
 
 | Stage | When |
 | --- | --- |
-| **Candidate** | an original problem has stayed open for 5 days (5 points, tier 1) |
-| **Benchmark** | a maintainer has reviewed the candidate once and accepted it; the problem is still open |
+| **Candidate** | an original problem has stayed open for 5 days (capped at 5 points, tier 1, awaiting review) |
+| **Benchmark** | a maintainer has reviewed the candidate once and accepted it (`hee accept`); unlocks `10 · 20 · 30 · 50` points while open |
 | **Dataset** | an accepted problem has been solved, with its machine-checked solution |
+| **Shelved** | a reviewed candidate was not admitted into the benchmark (`hee shelve`); stays open for solving, capped at 5 points (tier 1) unless later accepted |
 
 The review checks four things: the statement means something, the formal file says what the README says, the
-closing rule is sound, and the problem is original. It may include one attempt by frontier models, whose answer
-is machine-checked like any other (a Lean proof is compiled against Mathlib). The reviewer is
-named on the problem page. A problem solved before reaching 5 days keeps its points but does not enter the dataset.
+closing rule is sound (and, for optimization tasks, semantically attainable), and the problem is original. It may
+include one attempt by frontier models, whose answer is machine-checked like any other (a Lean proof is compiled
+against Mathlib). The reviewer is named on the problem page. A problem solved before reaching 5 days keeps its points
+but does not enter the dataset; a shelved problem later closed by a genuine breakthrough solution can still be
+retroactively accepted into the dataset.
 
 ## Credits
 
@@ -85,7 +90,7 @@ the benchmark; solving a formalized classic problem awards points by its standin
 - Alice submits `my-conjecture/README.md` as a draft. Bob adds `problem.lean` ten days later, which starts the
   clock. Six days after that Carol merges `proof.lean`: the problem is worth **5** points (tier 1), credited to
   Alice, Bob and Carol alike. It became a candidate on day 5; if a maintainer accepted it, it is now in the dataset.
-- Frank's problem is still open after 25 days: it is worth **20** points (tier 3) and becomes worth 30 on day 30.
+- Frank's accepted benchmark problem is still open after 25 days: it is worth **20** points (tier 3) and becomes worth 30 on day 30. (Before maintainer acceptance, a candidate stays capped at **5** points.)
 - Dave submits a problem with `problem.py` that is disproved by a counterexample after 30 hours: **1** point for
   Dave and the solver, and no benchmark stage.
 - Erin shows that `my-conjecture` restates a 1998 theorem: the problem is voided and earns **0** for everyone.

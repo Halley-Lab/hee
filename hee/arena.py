@@ -57,7 +57,7 @@ from hee.registry import (
 )
 
 CLOSED = ("proved", "disproved", "solved")
-STAGES = ("candidate", "benchmark", "dataset")
+STAGES = ("candidate", "benchmark", "dataset", "shelved")
 BOT = "@hee-challenger"
 
 
@@ -199,11 +199,15 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
     commit_ranks = first_parent_order(repo_root)
     uncommitted_rank = len(commit_ranks) + 1
     decisions = load_decisions(repo_root)
-    voided = {d["id"]: d for d in decisions if d["action"] == "void"}
-    accepted = {
-        d["id"]: d for d in decisions
-        if d["action"] == "accept" and (not d.get("date") or parse_iso(str(d["date"])) <= now)
-    }
+    voided: Dict[str, Dict[str, Any]] = {}
+    stage_rulings: Dict[str, Dict[str, Any]] = {}
+    for d in decisions:
+        if d.get("date") and parse_iso(str(d["date"])) > now:
+            continue
+        if d["action"] == "void":
+            voided[d["id"]] = d
+        elif d["action"] in ("accept", "shelve"):
+            stage_rulings[d["id"]] = d
 
     per = float(cfg["points_per_period"])
     ph = float(cfg["period_hours"])
@@ -213,6 +217,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
     base_cap = float(cfg.get("base_points_cap", 5.0))
     solver_base = float(cfg.get("solver_base_points", base_pts))
     solver_base_cap = float(cfg.get("solver_base_cap", base_cap))
+    unrev_cap = float(cfg.get("unreviewed_max_points", steps[0][1] if steps else 5.0))
 
     def added(path: Path) -> datetime:
         return commits.get(path.relative_to(repo_root).as_posix(), (now, ""))[0]
@@ -445,7 +450,12 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             problems.append(item)
             continue
 
-        surv = (level_pts if closed else 0.0) if classic else score_hours(hours, per, ph, steps)
+        ruling = stage_rulings.get(rec.id)
+        acc = ruling if (ruling and ruling["action"] == "accept") else None
+        shv = ruling if (ruling and ruling["action"] == "shelve") else None
+
+        raw_surv = (level_pts if closed else 0.0) if classic else score_hours(hours, per, ph, steps)
+        surv = min(raw_surv, unrev_cap) if (not classic and acc is None) else raw_surv
         if void:
             surv = 0.0
         authors = {rec.proposer.lower(), rec.formalizer.lower()} - {""}
@@ -457,12 +467,15 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         prob_pts = max(base_pts, surv) if valid_orig else surv
 
         if valid_orig:
-            item["tier"] = difficulty_tier(hours, steps)
+            raw_tier = difficulty_tier(hours, steps)
+            item["tier"] = raw_tier if acc else min(1, raw_tier)
             if hours >= bench_hours:
-                acc = accepted.get(rec.id)
                 if acc:
                     item.update(stage="dataset" if closed else "benchmark", reviewer=acc.get("reviewer", ""),
                                 accepted_on=acc.get("date", ""))
+                elif shv:
+                    item.update(stage="shelved", reviewer=shv.get("reviewer", ""), shelved_on=shv.get("date", ""),
+                                shelve_note=shv.get("note", "") or shv.get("reason", ""))
                 else:
                     item["stage"] = "candidate"
             elif not closed:

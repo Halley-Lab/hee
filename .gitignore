@@ -7,4 +7,5 @@ build/
 .DS_Store
 _site/
 .hee-cache/
+.venv/
 lean/.lake/

@@ -15,6 +15,7 @@ pull request's exact head commit (`--match-head-commit`):
 
 from __future__ import annotations
 
+import ast
 import base64
 from datetime import datetime, timezone
 import json
@@ -27,7 +28,7 @@ import time
 from typing import Any, Dict, List, Set, Tuple
 
 from hee.arena import parse_steps, score_hours
-from hee.config import is_maintainer, load_config
+from hee.config import is_maintainer, load_config, load_decisions
 from hee.formats import (
     ALL_FORMAL_FILES,
     ALLOWED_PROBLEM_FILES,
@@ -41,7 +42,7 @@ from hee.formats import (
     read_closer,
 )
 from hee.history import added_commits
-from hee.optimize import parse_solution_meta
+from hee.optimize import _const_map, parse_solution_meta
 from hee.registry import check_attribution
 from hee.sandbox import ID_RE, parse_front_matter
 
@@ -72,13 +73,25 @@ def _open_problem_points(repo_root: Path, rec: Record, cfg: Dict[str, Any]) -> f
     if rec.tag != "original" or rec.historical or rec.formal_path is None:
         return 0.0
     now = datetime.now(timezone.utc).replace(microsecond=0)
+    accepted = False
+    for d in load_decisions(repo_root):
+        if d["id"] != rec.id:
+            continue
+        if d["action"] == "void":
+            return 0.0
+        if d["action"] in ("accept", "shelve"):
+            accepted = d["action"] == "accept"
     commits = added_commits(repo_root)
     opened = commits.get(rec.formal_path.relative_to(repo_root).as_posix(), (now, ""))[0]
     if rec.opt is not None:
         base_dt = commits.get(rec.opt.baseline_path.relative_to(repo_root).as_posix(), (now, ""))[0]
         opened = max(opened, base_dt)
     hours = max(0.0, (now - opened).total_seconds() / 3600.0)
-    return score_hours(hours, float(cfg["points_per_period"]), float(cfg["period_hours"]), parse_steps(cfg["point_steps"]))
+    steps = parse_steps(cfg["point_steps"])
+    raw_surv = score_hours(hours, float(cfg["points_per_period"]), float(cfg["period_hours"]), steps)
+    unrev_cap = float(cfg.get("unreviewed_max_points", steps[0][1] if steps else 5.0))
+    surv = raw_surv if accepted else min(raw_surv, unrev_cap)
+    return max(float(cfg.get("base_points", 1.0)), surv)
 
 
 def _check_closing_policy(repo_root: Path, rec: Record, solver: str, method: str, author: str, field_hint: str) -> Tuple[bool, str]:
@@ -206,6 +219,13 @@ def _classify_pr_files(
         elif fname in ALL_FORMAL_FILES:
             if fname in (TASK_FILE, BASELINE_FILE):
                 labels.add("optimize")
+                if fname == TASK_FILE:
+                    try:
+                        task_consts = _const_map(ast.parse(_fetch(repo, path, sha), filename=path))
+                    except (subprocess.SubprocessError, OSError, ValueError, KeyError, SyntaxError):
+                        task_consts = {}
+                    if str(task_consts.get("MODE", "")).strip() == "speedup":
+                        labels.add("speedup")
             else:
                 labels.add("lean" if fname.endswith(".lean") else "python")
             labels.discard("draft")
@@ -277,11 +297,13 @@ def _apply_labels(repo: str, number: int, labels: Set[str]) -> None:
             gh("pr", "edit", str(number), "--repo", repo, "--add-label", label)
 
 
-def _request_manual_reviewers(repo: str, pr: Dict[str, Any], roster: List[str]) -> List[str]:
+def _request_manual_reviewers(
+    repo: str, pr: Dict[str, Any], roster: List[str], required_approvals: int = 1
+) -> List[str]:
     """Request up to two people, preferring the first name and rotating peers by PR number."""
     primary, *peers = dict.fromkeys(login.lower() for login in roster)
     author = pr["user"]["login"].lower()
-    if author == primary:
+    if author == primary and required_approvals <= 1:
         return []
     number = pr["number"]
     offset = number % len(peers) if peers else 0
@@ -305,7 +327,12 @@ def _request_manual_reviewers(repo: str, pr: Dict[str, Any], roster: List[str]) 
     return selected
 
 
-def _approved_for_manual(pr: Dict[str, Any], reviews: List[Dict[str, Any]], maintainers: List[str]) -> bool:
+def _manual_approval_status(
+    pr: Dict[str, Any],
+    reviews: List[Dict[str, Any]],
+    maintainers: List[str],
+    required_approvals: int = 1,
+) -> Tuple[bool, str]:
     ordered = [name.lstrip("@").lower() for name in maintainers if name.strip()]
     author = pr["user"]["login"].lower()
     allowed = set(ordered) - {author}
@@ -316,10 +343,38 @@ def _approved_for_manual(pr: Dict[str, Any], reviews: List[Dict[str, Any]], main
         if login in allowed and state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
             decisions[login] = (state, review.get("commit_id"))
     if any(state == "CHANGES_REQUESTED" for state, _ in decisions.values()):
-        return False
-    if ordered and author == ordered[0]:
-        return True
-    return sum(item == ("APPROVED", pr["head"]["sha"]) for item in decisions.values()) >= 1
+        return False, "Changes requested on this revision"
+    approvals = sum(item == ("APPROVED", pr["head"]["sha"]) for item in decisions.values())
+    is_primary = bool(ordered) and author == ordered[0]
+    if is_primary:
+        need = max(0, required_approvals - 1)
+        if need == 0:
+            return True, "Owner PR passed machine checks"
+        if approvals >= need:
+            return True, f"Owner + maintainer approved this speedup revision ({approvals + 1}/{required_approvals})"
+        return (
+            False,
+            f"Speedup problem: {need} peer maintainer approval required ({approvals + 1}/{required_approvals})",
+        )
+    if required_approvals <= 1:
+        if approvals >= 1:
+            return True, "Maintainer approved this revision"
+        return False, "One maintainer approval required on this revision"
+    if approvals >= required_approvals:
+        return True, f"Two maintainers approved this speedup revision ({approvals}/{required_approvals})"
+    return (
+        False,
+        f"Speedup problem: {required_approvals} maintainer approvals required on this revision ({approvals}/{required_approvals})",
+    )
+
+
+def _approved_for_manual(
+    pr: Dict[str, Any],
+    reviews: List[Dict[str, Any]],
+    maintainers: List[str],
+    required_approvals: int = 1,
+) -> bool:
+    return _manual_approval_status(pr, reviews, maintainers, required_approvals=required_approvals)[0]
 
 
 def _merge_with_retry(
@@ -364,9 +419,10 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
         labels, eligible, needs_lean = {"needs-review"}, False, False
     _apply_labels(repo, number, labels)
 
+    required_approvals = 2 if "speedup" in labels else 1
     result: Dict[str, Any] = {
         "pr": number, "author": author, "sha": sha, "eligible": eligible, "needs_lean": needs_lean,
-        "labels": sorted(labels), "merged": False,
+        "labels": sorted(labels), "required_approvals": 0 if eligible else required_approvals, "merged": False,
     }
 
     if not complete:
@@ -374,7 +430,9 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
 
     roster = os.environ.get("HEE_PR_REVIEWERS", "").split()
     if not eligible and roster:
-        result["requested_reviewers"] = _request_manual_reviewers(repo, pr, roster)
+        result["requested_reviewers"] = _request_manual_reviewers(
+            repo, pr, roster, required_approvals=required_approvals
+        )
 
     checks_ok = _checks_passed(repo, sha, needs_lean) if complete else False
     if publish_gate:
@@ -386,12 +444,9 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
             review_pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews?per_page=100"))
             reviews = [review for page in review_pages for review in page]
             maintainers = load_config(repo_root)["maintainers"]
-            admitted = _approved_for_manual(pr, reviews, maintainers)
-            is_primary = bool(maintainers) and author.lower() == maintainers[0].lstrip("@").lower()
-            if is_primary:
-                reason = "Owner PR passed machine checks" if admitted else "Changes requested on this revision"
-            else:
-                reason = "Maintainer approved this revision" if admitted else "One maintainer approval required on this revision"
+            admitted, reason = _manual_approval_status(
+                pr, reviews, maintainers, required_approvals=required_approvals
+            )
         gh("api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", "context=HEE admission",
            "-f", "state=" + ("success" if admitted else "pending"), "-f", f"description={reason}")
     if eligible and checks_ok and not ai_review:

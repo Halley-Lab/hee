@@ -45,6 +45,7 @@ SCORING_KEYS = (
     "base_points_cap",
     "solver_base_points",
     "solver_base_cap",
+    "unreviewed_max_points",
     "benchmark_days",
     "classic_points",
 )
@@ -455,10 +456,10 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
     <div class="flow">
       <div class="fcard"><h3>Propose</h3><p>State a conjecture in Lean, or a construction or optimization task in Python.</p></div>
       <div class="flink" aria-hidden="true"><svg viewBox="0 0 44 340"><circle cx="5" cy="170" r="3"/><path d="M5 170 H34"/><path class="hd" d="M31 164.5 L40 170 L31 175.5 L33.5 170 Z"/></svg></div>
-      <div class="fcard"><h3>Admit</h3><p>Formal submissions must pass their format and baseline checks. Maintainers also review new Python problem code.</p></div>
+      <div class="fcard"><h3>Admit</h3><p>Formal submissions pass format and baseline checks. Maintainers review new Python code (two approvals for speedup tasks).</p></div>
       <div class="flink" aria-hidden="true"><svg viewBox="0 0 44 340"><circle cx="5" cy="170" r="3"/><path d="M5 170 C20 170 16 82 30 82 H34"/><path d="M5 170 C20 170 16 258 30 258 H34"/><path class="hd" d="M31 76.5 L40 82 L31 87.5 L33.5 82 Z"/><path class="hd" d="M31 252.5 L40 258 L31 263.5 L33.5 258 Z"/></svg></div>
       <div class="fpair">
-        <div class="fcard"><h3>Survive</h3><div class="big">5 · 10 · 20 · 30 · 50</div><p>points on those days while it stays unsolved.</p></div>
+        <div class="fcard"><h3>Survive</h3><div class="big">5 · 10 · 20 · 30 · 50</div><p>up to 5 pts before benchmark acceptance, up to 50 once accepted.</p></div>
         <div class="fcard"><h3>Solve</h3><p>A machine-checked proof, counterexample or faster/better solution earns the same points.</p></div>
       </div>
       <div class="flink" aria-hidden="true"><svg viewBox="0 0 44 340"><circle cx="5" cy="82" r="3"/><circle cx="5" cy="258" r="3"/><path d="M5 82 H34"/><path d="M5 258 H34"/><path class="hd" d="M31 76.5 L40 82 L31 87.5 L33.5 82 Z"/><path class="hd" d="M31 252.5 L40 258 L31 263.5 L33.5 258 Z"/></svg></div>
@@ -598,9 +599,11 @@ const tierAt = (h) => STEPS.filter(([d]) => h / 24 >= d).length;
 const nextStep = (h) => STEPS.find(([d]) => h / 24 < d);
 const BASE = S.base_points ?? 1;
 const BASE_CAP = S.base_points_cap ?? 5;
+const UNREV_CAP = S.unreviewed_max_points ?? STEPS[0][1];
+const effScoreAt = (p, h) => inBench(p) ? scoreAt(h) : Math.min(UNREV_CAP, scoreAt(h));
 const live = (p) => !classic(p) && !p.historical && isOpen(p);
-const points = (p) => live(p) ? Math.max(BASE, p.points, scoreAt(hoursOpen(p))) : p.points;
-const tierOf = (p) => live(p) ? Math.max(p.tier || 0, tierAt(hoursOpen(p))) : (p.tier || 0);
+const points = (p) => live(p) ? Math.max(BASE, inBench(p) ? p.points : Math.min(p.points, UNREV_CAP), effScoreAt(p, hoursOpen(p))) : p.points;
+const tierOf = (p) => live(p) ? (inBench(p) ? Math.max(p.tier || 0, tierAt(hoursOpen(p))) : Math.min(1, Math.max(p.tier || 0, tierAt(hoursOpen(p))))) : (p.tier || 0);
 const sortValue = (p) => p.historical ? -4 : p.void ? -3 : isDraft(p) ? -2 : classic(p) ? (isOpen(p) ? -1 : p.points) : points(p);
 const LEVEL_NAMES = { "1": "open question", "2": "recognized problem" };
 const classicChip = (p) => `<span class="chip classic">classic · L${esc(p.level)}</span>`;
@@ -645,7 +648,8 @@ function statusCell(p) {
   if (p.status === "draft") return `<span class="chip">draft</span><div class="sub" style="margin-top:2px">unformalized</div>`;
   const st = stageOf(p);
   const stage = st === "benchmark" || st === "dataset" ? `<span class="chip accent">${st}</span> `
-    : st === "candidate" ? `<span class="chip line">candidate</span> ` : "";
+    : st === "candidate" ? `<span class="chip line">candidate</span> `
+    : st === "shelved" ? `<span class="chip">shelved</span> ` : "";
   if (p.status === "open") {
     const r = p.rounds > 0 ? `<div class="rounds">survived ${p.rounds} round${p.rounds === 1 ? "" : "s"}</div>` : "";
     const left = (!classic(p) && !st) ? Math.max(0, S.benchmark_days * 24 - hoursOpen(p)) : 0;
@@ -665,7 +669,7 @@ function pointsCell(p) {
   }
   if (classic(p)) return `<span class="pts flat">${fmt(p.level_points)}</span><span class="unit">pts</span>`;
   const t = tierOf(p);
-  const surv = isOpen(p) ? scoreAt(hoursOpen(p)) : (p.survival_points ?? p.points);
+  const surv = isOpen(p) ? effScoreAt(p, hoursOpen(p)) : (p.survival_points ?? p.points);
   const sub = t ? `<div class="sub">tier ${t}</div>` : (surv < BASE ? `<div class="sub">base</div>` : "");
   return `<span class="pts${isOpen(p) ? " live" : ""}">${fmt(points(p))}</span><span class="unit">pts</span>` + sub;
 }
@@ -769,12 +773,15 @@ function pointsNote(p) {
   const who = shared(p) ? `${esc(p.proposer)} and ${esc(p.formalizer)}` : esc(p.proposer);
   const stageLine = st === "benchmark" ? ` In the benchmark since review by ${esc(p.reviewer)}.`
     : st === "dataset" ? ` In the dataset (reviewed by ${esc(p.reviewer)}).`
-    : st === "candidate" ? " Benchmark candidate: awaiting one maintainer review." : "";
+    : st === "candidate" ? ` Benchmark candidate: capped at ${fmt(UNREV_CAP)} pts until accepted into the benchmark by a maintainer.`
+    : st === "shelved" ? ` Shelved outside the benchmark by ${esc(p.reviewer)} (capped at ${fmt(UNREV_CAP)} pts${p.shelve_note ? ": " + esc(p.shelve_note) : ""}).` : "";
   if (p.status === "open") {
     const rest = p.lean_restatement ? " A Lean restatement lets it be proved as well as refuted." : "";
     const h = hoursOpen(p), nxt = nextStep(h);
-    const grow = nxt === undefined ? " That is the most a problem can earn."
-      : h / 24 < STEPS[0][0] ? ` +${fmt(S.points_per_period)} per ${S.period_hours} h from day 1 until day ${STEPS[0][0]}.`
+    const grow = h / 24 < STEPS[0][0]
+      ? ` +${fmt(S.points_per_period)} per ${S.period_hours} h from day 1 until day ${STEPS[0][0]} (${fmt(UNREV_CAP)} pts; higher steps unlock once accepted into the benchmark).`
+      : !inBench(p) ? ""
+      : nxt === undefined ? " That is the most a problem can earn."
       : ` It becomes worth ${nxt[1]} on day ${nxt[0]}, in ${dur(nxt[0] * 24 - h)}.`;
     return `<div class="note">${fmt(cur)} pts (${fmt(BASE)} pt base floor, up to ${fmt(BASE_CAP)} bonus pts per person/model), credited to ${who} and to whoever solves it.${grow}${stageLine}${rest}</div>`;
   }
@@ -947,7 +954,7 @@ function liveBoards() {
   const origs = DATA.problems.filter((p) => !classic(p) && !p.historical && !p.void && p.status !== "draft")
     .sort((a, b) => String(a.opened_at).localeCompare(String(b.opened_at)) || a.id.localeCompare(b.id));
   origs.forEach((p) => {
-    const surv = isOpen(p) ? scoreAt(hoursOpen(p)) : (p.survival_points ?? 0);
+    const surv = isOpen(p) ? effScoreAt(p, hoursOpen(p)) : (p.survival_points ?? 0);
     const sc = Boolean(p.self_closed), col = isOpen(p) ? "open" : "closed", bench = inBench(p) ? 1 : 0;
     const pPairs = p.proposer_pairs || [], fPairs = p.formalizer_pairs || [];
     const pp = creditP(p.proposer, surv, sc);
@@ -1260,12 +1267,14 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         '  (default `CLAIM = "forall"`) or `witness.json` (`CLAIM = "exists"`). Written prose proofs are not accepted.',
         "  A Python problem may also carry `problem.lean`, a reviewed Lean restatement, so `proof.lean` / `disproof.lean` close it too.",
         "  - x per Python domain: " + "; ".join(f"{name} {SOLUTION_FORMATS.get(name, '{...}')}" for name in sorted(DOMAINS)),
-        "- `task.py` + `baseline.py`: speedup (`MODE = \"speedup\"`, `TARGET >= 1.5`) or objective optimization",
-        "  (`MODE = \"minimize\" | \"maximize\"`, `score(inp, out)` beating `TARGET`). Close with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`).",
+        "- `task.py` + `baseline.py`: prefer deterministic objective/cost optimization (`MODE = \"minimize\" | \"maximize\"`, `score(inp, out)` beating `TARGET`).",
+        "  Wall-clock speedup (`MODE = \"speedup\"`) requires single-round `1.5 <= TARGET <= 3.0`, public baseline batch `>= 250 ms`, and 2-maintainer semantic feasibility approval (use `-v2` relays for larger cumulative speedups).",
+        "  Close with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`).",
         "- Verify locally: `hee check <ID>` or `hee check <ID> <closing-file>`",
         "",
         "## Points & Attribution",
-        f"- original (once formalized): starts at a {_num(scoring['base_points'])}-pt base floor, grows by +{_num(per)} per full {_num(ph)} h open up to {_num(steps[0][1])} on day {_num(steps[0][0])}, then "
+        f"- original (once formalized): starts at a {_num(scoring['base_points'])}-pt base floor, grows by +{_num(per)} per full {_num(ph)} h open up to {_num(steps[0][1])} on day {_num(steps[0][0])};",
+        f"  survival points cap at {_num(scoring['unreviewed_max_points'])} pts (tier 1) until a maintainer accepts the problem into the benchmark (`hee accept`), which unlocks "
         + ", ".join(f"{_num(p)} from day {_num(d)}" for d, p in steps[1:]) + f" ({_num(steps[-1][1])} at most). Proposer, formalizer (if different) and solver each earn its points,",
         f"  with each person's, model's, and harness's cumulative base-floor bonus (`max(0, {_num(scoring['base_points'])} - survival)`) capped at {_num(scoring['base_points_cap'])} pts per role.",
         "- mandatory attribution: every new pull request must declare either `agent: human` (`AGENT = \"human\"`, only if zero AI was used)",

@@ -1,3 +1,11 @@
 {
-  "decisions": []
+  "decisions": [
+    {
+      "id": "certified-asymmetric-uot-v2",
+      "action": "void",
+      "reporter": "@jweihe",
+      "date": "2026-12-07T15:05:00Z",
+      "reason": "Second-review audit: unattainable 10x single-thread Python speedup target over an already in-place Schur-Newton LAPACK solver on 48 dense non-Euclidean 128x144 matrices (33 ms batch; 1 kernel exp + 2 matvecs alone takes 2.3 ms)."
+    }
+  ]
 }

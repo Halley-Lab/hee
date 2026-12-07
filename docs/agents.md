@@ -55,8 +55,11 @@ programs and finite constructions, closed by `counterexample.json` (or `witness.
 
 ## Optimization track (`task.py` + `baseline.py` → `solution.py`)
 
-Use `-f optimize` for algorithmic speedups (`MODE = "speedup"`, `TARGET >= 1.5`) and objective SOTA challenges
-(`MODE = "minimize" | "maximize"` with `score(inp, out)`). Allowed imports inside `task.py`, `baseline.py`, and
+Use `-f optimize` for objective/deterministic-cost SOTA challenges (`MODE = "minimize" | "maximize"` with
+`score(inp, out)` — preferred whenever efficiency can be measured via deterministic operation/oracle counts or error
+budgets) and wall-clock algorithmic speedups (`MODE = "speedup"`; new PRs require `1.5 <= TARGET <= 3.0`, public
+baseline batch `>= 250 ms`, and 2-maintainer semantic feasibility review, building larger gains across `-v2` relays).
+Allowed imports inside `task.py`, `baseline.py`, and
 `solution.py`: Python math/collection stdlib plus `numpy`, `scipy` (`pip install -e ".[science]"`), and `torch`
 (no classes, file I/O, or OS/time imports). Close with `solution.py` defining `SOLVER`, `HARNESS` + `MODEL` (or `AGENT = "human"`), `METHOD`, and
 `def solve(inp): ...`.

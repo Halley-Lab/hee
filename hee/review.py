@@ -48,6 +48,10 @@ from hee.sandbox import ID_RE, search_solution
 
 NOUN = {"proved": "proof", "disproved": "disproof", "solved": "solution"}
 EXEC_NOTE = "a maintainer reads the Python code before merging, since trusted workflows run it once it is on main."
+SPEEDUP_NOTE = (
+    "wall-clock speedup problems require 2 maintainer approvals verifying semantic attainability, clean vectorized "
+    'baseline code, and why deterministic `MODE = "minimize"` cannot replace timing.'
+)
 BASELINE_SEEDS = (7, 11, 23)
 PROTECTED = ("maintainers/", "challenges/", "hee.json")
 BOTS = {"github-actions[bot]", "hee-challenger"}
@@ -247,7 +251,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
     if README_FILE not in added_set:
         raise ValueError(f"new problem folder must include {README_FILE}.")
 
-    rep = validate_record(pdir)
+    rep = validate_record(pdir, strict_speedup=True)
     rec = load_record(pdir)
     if not rec.historical:
         _, p_warns = check_attribution(rec.proposer_raw_fields, f"{pid}/{README_FILE}", strict=True)
@@ -283,12 +287,14 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
         notes.append(f"problems/{pid}: Lean problem passes lint; auto-admitted once Lean CI & tactic baseline pass.")
     elif rec.fmt == "optimize":
         needs.add("review")
+        review_tail = SPEEDUP_NOTE if rep.get("mode") == "speedup" else EXEC_NOTE
         if rec.runtime == "gpu":
-            notes.append(f"problems/{pid}: GPU optimization problem ({rep['mode']}, target {rep['target']:g}) passes static checks; needs a maintainer/GPU check.")
+            notes.append(f"problems/{pid}: GPU optimization problem ({rep['mode']}, target {rep['target']:g}) passes static checks; "
+                         f"needs a maintainer/GPU check ({review_tail})")
         else:
             binfo = f"{rep['baseline_ms']} ms" if "baseline_ms" in rep else f"baseline {rep.get('baseline_score', '')}"
             notes.append(f"problems/{pid}: optimization problem ({rep['mode']}, target {rep['target']:g}, {binfo}) verified; "
-                         + EXEC_NOTE)
+                         + review_tail)
     elif rec.fmt == "python":
         needs.add("review")
         if rec.has_lean:
@@ -301,7 +307,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
 
 
 def _review_formalization(pdir, pid, added_set, records, snap, author, privileged, cfg, steps, run_lean, notes, needs) -> None:
-    rep = validate_record(pdir)
+    rep = validate_record(pdir, strict_speedup=True)
     rec = load_record(pdir)
     if not rec.historical and rec.formal_path is not None:
         _, f_warns = check_attribution(rec.formalizer_raw_fields, f"{pid}/{rec.formal_path.name}", strict=True)
@@ -333,11 +339,12 @@ def _review_formalization(pdir, pid, added_set, records, snap, author, privilege
         notes.append(f"problems/{pid}/{fname}: formalizes classic draft {pid}; needs a maintainer to check fidelity.")
     elif rec.fmt == "optimize":
         needs.add("review")
+        review_tail = SPEEDUP_NOTE if rep.get("mode") == "speedup" else EXEC_NOTE
         if rec.runtime == "gpu":
-            notes.append(f"problems/{pid}/{fname}: GPU optimization formalization of {pid}; needs a maintainer/GPU check.")
+            notes.append(f"problems/{pid}/{fname}: GPU optimization formalization of {pid}; needs a maintainer/GPU check ({review_tail})")
         else:
             notes.append(f"problems/{pid}/{fname}: optimization formalization ({rep['mode']}, target {rep['target']:g}) of {pid} verified; "
-                         + EXEC_NOTE)
+                         + review_tail)
     elif rec.fmt == "lean":
         needs.add("lean")
         notes.append(f"problems/{pid}/{fname}: Lean formalization of {pid}; auto-admitted once Lean CI & tactic baseline pass.")
