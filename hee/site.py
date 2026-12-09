@@ -46,8 +46,12 @@ SCORING_KEYS = (
     "solver_base_points",
     "solver_base_cap",
     "unreviewed_max_points",
-    "min_partial_speedup",
-    "min_record_improvement",
+    "speedup_step_ratio",
+    "speedup_points_per_doubling",
+    "speedup_max_points",
+    "speedup_proposer_base",
+    "speedup_proposer_per_doubling",
+    "speedup_proposer_cap",
     "benchmark_days",
     "classic_points",
 )
@@ -603,22 +607,21 @@ const BASE = S.base_points ?? 1;
 const BASE_CAP = S.base_points_cap ?? 5;
 const SOLVER_BASE = S.solver_base_points ?? BASE;
 const UNREV_CAP = S.unreviewed_max_points ?? STEPS[0][1];
-const MIN_PARTIAL = S.min_partial_speedup ?? 1.5;
-const MIN_IMPROVE = S.min_record_improvement ?? 1.25;
+const SPD_STEP = S.speedup_step_ratio ?? 1.5;
+const SPD_PER_DBL = S.speedup_points_per_doubling ?? 2;
+const SPD_PROP_CAP = S.speedup_proposer_cap ?? 5;
+const isSpeedup = (p) => p.format === "optimize" && p.mode === "speedup";
 const effScoreAt = (p, h) => inBench(p) ? scoreAt(h) : Math.min(UNREV_CAP, scoreAt(h));
-const propSurvAt = (p, h) => (p.locked_survival_points ?? 0) + (1 - (p.speedup_progress ?? 0)) * effScoreAt(p, h);
+const propSurvAt = (p, h) => isSpeedup(p) ? (p.survival_points ?? 0) : effScoreAt(p, h);
 const live = (p) => !classic(p) && !p.historical && isOpen(p);
 const points = (p) => live(p) ? Math.max(BASE, propSurvAt(p, hoursOpen(p))) : p.points;
-const remPoints = (p) => (live(p) && (p.speedup_progress ?? 0) > 0)
-  ? (1 - p.speedup_progress) * Math.max(SOLVER_BASE, effScoreAt(p, hoursOpen(p)))
-  : points(p);
-const tierOf = (p) => live(p) ? (inBench(p) ? Math.max(p.tier || 0, tierAt(hoursOpen(p))) : Math.min(1, Math.max(p.tier || 0, tierAt(hoursOpen(p))))) : (p.tier || 0);
-const sortValue = (p) => p.historical ? -4 : p.void ? -3 : isDraft(p) ? -2 : classic(p) ? (isOpen(p) ? -1 : p.points) : (isOpen(p) ? remPoints(p) : points(p));
+const tierOf = (p) => isSpeedup(p) ? 0 : (live(p) ? (inBench(p) ? Math.max(p.tier || 0, tierAt(hoursOpen(p))) : Math.min(1, Math.max(p.tier || 0, tierAt(hoursOpen(p))))) : (p.tier || 0));
+const sortValue = (p) => p.historical ? -4 : p.void ? -3 : isDraft(p) ? -2 : classic(p) ? (isOpen(p) ? -1 : p.points) : isSpeedup(p) ? (p.best_speedup ? SPD_PER_DBL : SPD_PER_DBL + 0.01) : points(p);
 const LEVEL_NAMES = { "1": "open question", "2": "recognized problem" };
 const classicChip = (p) => `<span class="chip classic">classic · L${esc(p.level)}</span>`;
 const fmtChip = (p) => `<span class="fmt">${FORMATS[p.format] || esc(p.format)}</span>`;
-const targetNote = (p) => p.format !== "optimize" ? "" : (p.mode === "speedup" ? `≥ ${p.target}×` : `${p.mode === "minimize" ? "≤" : "≥"} ${p.target}`);
-const area = (p) => p.format === "python" ? p.domain : p.format === "optimize" ? `${p.domain} ${targetNote(p)}` : (p.field || "");
+const targetNote = (p) => p.format !== "optimize" ? "" : (p.mode === "speedup" ? (p.best_speedup ? `best ${fmt(p.best_speedup)}×` : `≥ ${fmt(SPD_STEP)}×`) : `${p.mode === "minimize" ? "≤" : "≥"} ${p.target}`);
+const area = (p) => p.format === "python" ? p.domain : p.format === "optimize" ? `${p.domain} · ${targetNote(p)}` : (p.field || "");
 
 const REG_HARNESSES = (DATA.registry && DATA.registry.harnesses) || {};
 const RESERVED_MODELS = new Set(["none", "undisclosed"]);
@@ -660,12 +663,12 @@ function statusCell(p) {
     : st === "candidate" ? `<span class="chip line">candidate</span> `
     : st === "shelved" ? `<span class="chip">shelved</span> ` : "";
   if (p.status === "open") {
-    const partial = (p.speedup_progress ?? 0) > 0
-      ? `<div class="rounds"><span class="chip line">${fmt(p.best_speedup)}× · ${Math.round(p.speedup_progress * 100)}%</span></div>` : "";
+    const champ = (isSpeedup(p) && p.best_speedup)
+      ? `<div class="rounds"><span class="chip line">best ${fmt(p.best_speedup)}×</span> · ${ghLink(p.solver)}</div>` : "";
     const r = p.rounds > 0 ? `<div class="rounds">survived ${p.rounds} round${p.rounds === 1 ? "" : "s"}</div>` : "";
     const left = (!classic(p) && !st) ? Math.max(0, S.benchmark_days * 24 - hoursOpen(p)) : 0;
     const soon = left > 0 ? `<div class="rounds">candidate in ${dur(left)}</div>` : "";
-    return `${stage}<span class="sub nowrap">open${classic(p) ? "" : " " + dur(hoursOpen(p))}</span>${partial}${soon}${r}`;
+    return `${stage}<span class="sub nowrap">open${classic(p) ? "" : " " + dur(hoursOpen(p))}</span>${champ}${soon}${r}`;
   }
   const sb = formatPairsHtml(p.solver_pairs, p.solver_badge, false);
   const sbadge = sb ? ` · ${sb}` : "";
@@ -679,9 +682,12 @@ function pointsCell(p) {
     return classic(p) ? `<span class="sub">L${esc(p.level)} · ${fmt(p.level_points)} pts</span>` : `<span class="sub">unscored</span>`;
   }
   if (classic(p)) return `<span class="pts flat">${fmt(p.level_points)}</span><span class="unit">pts</span>`;
-  if (isOpen(p) && (p.speedup_progress ?? 0) > 0) {
-    const remPct = Math.round((1 - p.speedup_progress) * 100);
-    return `<span class="pts live">${fmt(remPoints(p))}</span><span class="unit">pts</span><div class="sub">${remPct}% of ${fmt(points(p))}</div>`;
+  if (isSpeedup(p)) {
+    if (p.self_closed) return `<span class="sub">0 · self</span>`;
+    if (p.best_speedup) {
+      return `<span class="pts">${fmt(p.solver_points)}</span><span class="unit">pts</span><div class="sub">+${fmt(SPD_PER_DBL)} / 2×</div>`;
+    }
+    return `<span class="pts live">+${fmt(SPD_PER_DBL)}</span><span class="unit">/ 2×</span><div class="sub">≥ ${fmt(SPD_STEP)}× step</div>`;
   }
   const t = tierOf(p);
   const surv = isOpen(p) ? propSurvAt(p, hoursOpen(p)) : (p.survival_points ?? p.points);
@@ -697,13 +703,11 @@ function closers(p) {
   if (p.format === "optimize") {
     let goal;
     if (p.mode === "speedup") {
-      if ((p.speedup_progress ?? 0) > 0) {
-        const nextMin = Number((p.best_speedup * MIN_IMPROVE).toFixed(2));
-        goal = nextMin < p.target
-          ? `beat ${fmt(p.best_speedup)}× by ≥ ${MIN_IMPROVE}× (≥ ${nextMin}×) or hit ≥ ${p.target}×`
-          : `speedup ≥ ${p.target}× to close`;
+      if (p.best_speedup) {
+        const nextMin = Number((p.best_speedup * SPD_STEP).toFixed(2));
+        goal = `beat champion ${fmt(p.best_speedup)}× by ≥ ${fmt(SPD_STEP)}× (≥ ${nextMin}×) · +${fmt(SPD_PER_DBL)} pts / 2×`;
       } else {
-        goal = `speedup ≥ ${MIN_PARTIAL}× partial (ln S / ln ${p.target}) or ≥ ${p.target}× full`;
+        goal = `open-ended speedup ≥ ${fmt(SPD_STEP)}× over baseline.py · +${fmt(SPD_PER_DBL)} pts / 2×`;
       }
     } else {
       goal = `${p.mode} score ${p.mode === "minimize" ? "≤" : "≥"} ${p.target}`;
@@ -788,14 +792,15 @@ function speedupRecords(p) {
   if (!recs.length) return "";
   const items = recs.map((r) => {
     const rAttr = formatPairsHtml(r.solver_pairs, r.solver_badge, false);
-    const pct = Math.round(r.progress * 1000) / 10;
-    const dPct = Math.round(r.delta * 1000) / 10;
     const pooled = r.pooled_speedup && r.pooled_speedup !== r.speedup ? ` (pooled ${fmt(r.pooled_speedup)}×)` : "";
-    return `<div><b>${fmt(r.speedup)}×</b>${pooled} · ${pct}% (+${dPct}% · +${fmt(r.points)} pts) · ${ghLink(r.solver)}${rAttr ? " · " + rAttr : ""}</div>`;
+    const stepTxt = (r.prev_speedup && r.prev_speedup > 1) ? ` · ${fmt(r.gain)}× over ${fmt(r.prev_speedup)}×` : "";
+    const meth = r.method ? `<div class="sub" style="margin-top:2px">${esc(r.method)}</div>` : "";
+    return `<div><b>${fmt(r.speedup)}×</b>${pooled}${stepTxt} · +${fmt(r.points)} pts · ${ghLink(r.solver)}${rAttr ? " · " + rAttr : ""}${meth}</div>`;
   }).join("");
-  let html = `<div class="label"><span>Speedup milestones</span>${p.partial_closing_path ? fileLink(p.partial_closing_path) : ""}</div><div class="facts">${items}</div>`;
-  if (isOpen(p) && p.partial_closing_path) {
-    html += `<details class="source-file"><summary>Current incumbent (solution.py)</summary>${fileLink(p.partial_closing_path, "View on GitHub")}<pre class="src wrap" data-src="${esc(p.partial_closing_path)}">Loading…</pre></details>`;
+  const cpath = p.champion_path || p.partial_closing_path;
+  let html = `<div class="label"><span>Speedup ladder</span>${cpath ? fileLink(cpath) : ""}</div><div class="facts">${items}</div>`;
+  if (isOpen(p) && cpath) {
+    html += `<details class="source-file"><summary>Current champion (solution.py)</summary>${fileLink(cpath, "View on GitHub")}<pre class="src wrap" data-src="${esc(cpath)}">Loading…</pre></details>`;
   }
   return html;
 }
@@ -820,10 +825,12 @@ function pointsNote(p) {
     : st === "candidate" ? ` Benchmark candidate: capped at ${fmt(UNREV_CAP)} pts until accepted into the benchmark by a maintainer.`
     : st === "shelved" ? ` Shelved outside the benchmark by ${esc(p.reviewer)} (capped at ${fmt(UNREV_CAP)} pts${p.shelve_note ? ": " + esc(p.shelve_note) : ""}).` : "";
   if (p.status === "open") {
-    if ((p.speedup_progress ?? 0) > 0) {
-      const solvedPct = Math.round(p.speedup_progress * 1000) / 10;
-      const remPct = Math.round((1 - p.speedup_progress) * 1000) / 10;
-      return `<div class="note"><b>${solvedPct}% solved</b> (${fmt(p.best_speedup)}× of ${p.target}× target). <b>${fmt(remPoints(p))} pts</b> (${remPct}%) remain open for solvers; ${who}'s total survival credit is ${fmt(cur)} pts (only the remaining ${remPct}% continues growing).${stageLine}</div>`;
+    if (isSpeedup(p)) {
+      if (p.best_speedup) {
+        const nextMin = Number((p.best_speedup * SPD_STEP).toFixed(2));
+        return `<div class="note"><b>King-of-the-Hill speedup</b> (champion: <b>${fmt(p.best_speedup)}×</b>, <b>${fmt(p.solver_points)} solver pts</b> across ${fmt(p.doublings || 0)} doublings). Beat ${fmt(p.best_speedup)}× by <b>≥ ${fmt(SPD_STEP)}×</b> (≥ ${nextMin}×) to earn <b>+${fmt(SPD_PER_DBL)} · log₂(S / ${fmt(p.best_speedup)}) pts</b>; ${who} earns <b>${fmt(cur)} co-discovery pts</b> (1 + log₂ S, capped at ${fmt(SPD_PROP_CAP)} pts).${stageLine}</div>`;
+      }
+      return `<div class="note"><b>King-of-the-Hill speedup</b> (open-ended, no fixed target). Achieve <b>≥ ${fmt(SPD_STEP)}×</b> effective speedup over <code>baseline.py</code> to earn <b>+${fmt(SPD_PER_DBL)} · log₂(S) pts</b> (+${fmt(SPD_PER_DBL)} pts per 2× doubling); ${who} starts at ${fmt(BASE)} base pt and earns up to ${fmt(SPD_PROP_CAP)} co-discovery pts (1 + log₂ S) as solvers accelerate it.${stageLine}</div>`;
     }
     const rest = p.lean_restatement ? " A Lean restatement lets it be proved as well as refuted." : "";
     const h = hoursOpen(p), nxt = nextStep(h);
@@ -1052,8 +1059,8 @@ function problemRecords(handle, solving) {
   });
 }
 
-const recordStatus = (p, solving) => (solving && isOpen(p) && (p.speedup_progress ?? 0) > 0)
-  ? `${fmt(p.best_speedup)}× (${Math.round(p.speedup_progress * 100)}%)`
+const recordStatus = (p, solving) => (isSpeedup(p) && p.best_speedup)
+  ? `${fmt(p.best_speedup)}× record`
   : p.status;
 const recordLinks = (records, solving) => records.map((p) => `<li><a class="link" href="#${esc(p.id)}">${esc(p.title.replace(/`/g, ""))}</a><span class="sub">${esc(recordStatus(p, solving))}</span></li>`).join("");
 const challengerLinks = (byProblem) => Object.entries(byProblem || {}).map(([id, count]) =>
@@ -1176,9 +1183,12 @@ function renderStats() {
   DATA.problems.forEach((p) => {
     if (p.historical || p.void) return;
     if (isOpen(p)) open++;
-    if (p.closing_path && !p.self_closed) {
+    const solvedPath = p.closing_path || p.champion_path;
+    if (solvedPath && !p.self_closed) {
       solved++;
-      if (!latest || p.closed_at > latest.closed_at) latest = p;
+      const solvedAt = p.closed_at || p.record_at || "";
+      const latestAt = latest ? (latest.closed_at || latest.record_at || "") : "";
+      if (solvedAt && (!latest || solvedAt > latestAt)) latest = p;
     }
     if (stageOf(p) === "benchmark") bench++;
     if (p.proposer) people.add(p.proposer);
@@ -1325,9 +1335,9 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         "  A Python problem may also carry `problem.lean`, a reviewed Lean restatement, so `proof.lean` / `disproof.lean` close it too.",
         "  - x per Python domain: " + "; ".join(f"{name} {SOLUTION_FORMATS.get(name, '{...}')}" for name in sorted(DOMAINS)),
         "- `task.py` + `baseline.py`: prefer deterministic objective/cost optimization (`MODE = \"minimize\" | \"maximize\"`, `score(inp, out)` beating `TARGET`).",
-        "  Wall-clock speedup (`MODE = \"speedup\"`) requires single-round `1.5 <= TARGET <= 3.0`, public baseline batch `>= 250 ms`, and 2-maintainer semantic feasibility approval (use `-v2` relays for larger cumulative speedups).",
-        "  Close (or claim partial speedup records) with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`):",
-        "  on `MODE = \"speedup\"`, achieving effective speedup `S_eff >= 1.5x` (pooled and across every `TIMING_GROUPS` bucket) earns logarithmic percentage share `min(1, ln(S_eff) / ln(TARGET))` immediately while freezing that share of the proposer's survival clock; subsequent solvers may update `solution.py` by beating the incumbent by `>= 1.25x` head-to-head (or hitting `>= TARGET` to reach `100%`) to claim the marginal delta.",
+        "  Wall-clock speedup (`MODE = \"speedup\"`) is a target-free King-of-the-Hill track: omit `TARGET` from `task.py`, ensure public baseline batch `>= 250 ms`, and pass 2-maintainer semantic review.",
+        "  Close (`minimize`/`maximize`) or claim speedup records (`speedup`) with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`):",
+        "  on `MODE = \"speedup\"`, any verified `solution.py` beating `baseline.py` (or the current champion `solution.py` in 3-way interleaved timing) by effective speedup `>= 1.5x` (pooled and across every `TIMING_GROUPS` bucket) merges automatically and earns `+2.0 * log2(S_j / S_{j-1})` points (`+2 pts` per `2x` doubling), while proposers/formalizers earn co-discovery credit `min(5.0, 1.0 + log2(S_best))`.",
         "- Verify locally: `hee check <ID>` or `hee check <ID> <closing-file>`",
         "",
         "## Points & Attribution",
@@ -1387,10 +1397,11 @@ def _sinkhorn_case(repo_root: Path, problems: List[Dict[str, Any]]) -> str:
     next_id = first_id + "-v2"
     by_id = {p["id"]: p for p in problems if not p.get("void") and not p.get("historical")}
     first, followup = by_id.get(first_id), by_id.get(next_id)
-    if not first or first["status"] != "solved" or not followup or followup["status"] == "draft":
+    if not first or first.get("self_closed") or not followup or followup["status"] == "draft":
         return ""
-    solution, baseline = first.get("closing_path"), followup.get("baseline_path")
-    if not solution or not baseline:
+    solution = first.get("closing_path") or first.get("champion_path")
+    baseline = followup.get("baseline_path")
+    if not solution or not baseline or not first.get("solver"):
         return ""
     winner = (repo_root / solution).read_bytes()
     # The recorded CI timings belong to the exact solver accepted in PR #47.
@@ -1398,7 +1409,19 @@ def _sinkhorn_case(repo_root: Path, problems: List[Dict[str, Any]]) -> str:
         return ""
     if winner != (repo_root / baseline).read_bytes():
         return ""
-    next_link = "Try the open problem" if followup["status"] == "open" else "Read the follow-up result"
+    if followup.get("best_speedup"):
+        r2_kicker = "Round two · champion speedup"
+        r2_val = f"Another {_num(followup['best_speedup'])}×"
+        next_link = "Beat the round-two record" if followup["status"] == "open" else "Read the follow-up result"
+    elif followup.get("target") is not None:
+        r2_kicker = "Round two · target speedup"
+        r2_val = f"Another {_num(followup['target'])}×"
+        next_link = "Try the open problem" if followup["status"] == "open" else "Read the follow-up result"
+    else:
+        r2_kicker = "Round two · open speedup"
+        r2_val = "≥ 1.5× step"
+        next_link = "Try the open problem" if followup["status"] == "open" else "Read the follow-up result"
+    first_t_note = f" against a {_num(first['target'])}× target" if first.get("target") is not None else ""
     return f"""<article class="panel case-study" id="sinkhorn-relay" data-first="{first_id}" data-next="{next_id}" aria-labelledby="sinkhorn-title">
       <h2 id="sinkhorn-title">A faster Sinkhorn solver becomes the next baseline</h2>
       <p>To measure the difference between nearly identical point clouds, {escape(followup["proposer"])} built round two on the solver contributed by {escape(first["solver"])}.</p>
@@ -1410,16 +1433,16 @@ def _sinkhorn_case(repo_root: Path, problems: List[Dict[str, Any]]) -> str:
           <a class="link" href="#{first_id}">Read the solution →</a>
         </div>
         <div class="case-step">
-          <small>Round two · target speedup</small>
-          <strong>Another {_num(followup["target"])}×</strong>
+          <small>{r2_kicker}</small>
+          <strong>{r2_val}</strong>
           <small>over the winning round-one solver</small>
           <a class="link" href="#{next_id}">{next_link} →</a>
         </div>
       </div>
-      <p>The round-two target applies overall and within each of the two perturbation groups. Every scored case must stay within 5 × 10<sup>−12</sup> relative error.</p>
+      <p>The round-two benchmark measures bottleneck speedup overall and within each of the two perturbation groups. Every scored case must stay within 5 × 10<sup>−12</sup> relative error.</p>
       <details><summary>Evidence and reproduction</summary>
         <p>Round one was proposed by {escape(first['proposer'])} and solved by {escape(first['solver'])} using {" and ".join(escape(h + " / " + m) for h, m in first['solver_pairs'])}. The solver uses double-double arithmetic and Newton refinement.</p>
-        <p>The original single-thread run on Ubuntu 26.04 recorded a median paired speedup of 15.11× against a {_num(first["target"])}× target. Median times were 526.4 ms for the baseline and 35.2 ms for the solution. <a class="link" href="{REPO_URL}/actions/runs/47529633828/job/145703706265">Original referee run ↗</a></p>
+        <p>The original single-thread run on Ubuntu 26.04 recorded a median paired speedup of 15.11×{first_t_note}. Median times were 526.4 ms for the baseline and 35.2 ms for the solution. <a class="link" href="{REPO_URL}/actions/runs/47529633828/job/145703706265">Original referee run ↗</a></p>
         <p>The <a class="link" href="{REPO_URL}/blob/bc07f2a13b689f489923fbb9ff86c64f78d1fecb/{escape(solution)}">winning solution</a> and the <a class="link" href="{REPO_URL}/blob/4eea2b807dc4a4f79bfbb6f27586c3527e827851/{escape(baseline)}">round-two baseline</a> are byte-for-byte identical.</p>
         <p>Repeat the round-one check from the repository root.</p>
         <pre>python -m pip install -e ".[science]"
@@ -1439,14 +1462,15 @@ def build_static_site(repo_root: Path, out_dir: Path, as_of: Optional[str] = Non
     if files_dir.exists():
         shutil.rmtree(files_dir)
     for item in snap["problems"]:
-        for rel in (
+        for rel in {
             item.get("readme_path"),
             item.get("formal_path"),
             item.get("baseline_path"),
             item.get("lean_path"),
             item.get("closing_path"),
+            item.get("champion_path"),
             item.get("partial_closing_path"),
-        ):
+        }:
             if rel and (repo_root / rel).is_file():
                 dest = out_dir / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)

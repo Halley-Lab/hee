@@ -199,7 +199,7 @@ external repositories:
 # task.py
 FORMALIZER = "@your-github-handle"
 MODE = "minimize"      # prefer deterministic "minimize" / "maximize"; or wall-clock "speedup"
-TARGET = 0.05          # objective threshold baseline.py fails (or 1.5 <= TARGET <= 3.0 for new speedup tasks)
+TARGET = 0.05          # objective threshold baseline.py fails (omit TARGET on new MODE = "speedup" tasks)
 CASES = 6
 TIME_LIMIT_S = 20.0
 
@@ -212,14 +212,15 @@ def score(inp, out) -> float: ...   # required when MODE is "minimize" or "maxim
   `TIME_LIMIT_S` and reach mean holdout `score(inp, out) <= TARGET` (`minimize`) or `>= TARGET` (`maximize`). Whenever
   algorithmic efficiency can be expressed via deterministic oracle/matvec counts, iteration budgets, or approximation
   error, prefer `minimize` / `maximize` over noisy wall-clock timing (requires 1 maintainer approval).
-- **Wall-clock speedup (`MODE = "speedup"`)**: `baseline.py` and `solution.py` run in an isolated single-threaded
-  subprocess across interleaved holdout rounds. New `speedup` submissions must set **`1.5 <= TARGET <= 3.0`**, have a
-  public baseline batch runtime **`>= 250 ms`**, and pass **2-maintainer semantic review** verifying that deterministic
-  cost cannot replace timing, `baseline.py` is clean vectorized code, and `TARGET` is genuinely attainable by
-  algorithmic improvement (larger `10×–30×` gains are discovered organically across `<name>-v2` relays).
+- **Wall-clock speedup (`MODE = "speedup"`, target-free King-of-the-Hill)**: `baseline.py` and `solution.py` run in an
+  isolated single-threaded subprocess across interleaved holdout rounds. New `speedup` submissions **omit `TARGET`** from
+  `task.py`, must have a public baseline batch runtime **`>= 250 ms`**, and pass **2-maintainer semantic review**
+  verifying that deterministic cost cannot replace timing, `baseline.py` is clean vectorized code, and genuine
+  algorithmic speedup headroom exists. Solvers earn `+2.0 * log2(S_j / S_{j-1})` points per `>= 1.5x` record step
+  (`+2 pts` per `2x` doubling), while proposers earn `min(5, 1 + log2(S_best))` co-discovery points.
 - **Allowed imports**: Python math/collection stdlib plus `numpy`, `scipy` (`pip install -e ".[science]"`), and `torch`.
   Tasks needing a GPU set `runtime: gpu` in `README.md` and wait for maintainer verification.
-- Once solved, anyone may take the winning `solution.py` as the new `baseline.py` in `<name>-v2` with a stricter `TARGET`.
+- On `MODE = "speedup"`, anyone can directly challenge and replace `problems/<name>/solution.py` by beating the current champion by `>= 1.5x` (or propose `<name>-v2` if changing the problem regime or input distribution).
 
 ---
 
@@ -233,7 +234,7 @@ request:
 | `problem.lean` | `proof.lean` (`theorem HEE.my_conjecture.proof : HEE.my_conjecture`) | `disproof.lean` (`theorem HEE.my_conjecture.disproof : ¬ HEE.my_conjecture`) |
 | `problem.py` (`CLAIM = "forall"`, default) | `proof.lean`, after a Lean restatement is added | `counterexample.json` (`domain(x)` True and `check(x)` False) |
 | `problem.py` (`CLAIM = "exists"`) | `witness.json` (`domain(x)` True and `check(x)` True) | `disproof.lean`, after a Lean restatement is added |
-| `task.py` + `baseline.py` | `solution.py` (`solved` when meeting `TARGET`; on `MODE = "speedup"`, `>= 1.5x` earns partial logarithmic credit and stays open for `>= 1.25x` record updates until `TARGET`) | — |
+| `task.py` + `baseline.py` | `solution.py` (`solved` when meeting `TARGET` on `minimize`/`maximize`; on `MODE = "speedup"`, open-ended King-of-the-Hill records beating `baseline.py` or the current champion by `>= 1.5x`, earning `+2.0 * log2(S_j / S_{j-1})` pts) | — |
 
 A Lean restatement is a `problem.lean` added to a Python problem's folder that states the same claim as
 `def HEE.<name> : Prop`. A maintainer checks that it is faithful before it merges.
@@ -281,7 +282,7 @@ hee check e-plus-pi-irrational proof.lean --lean    # verify a Lean proof locall
 
 ## House rules
 
-- **Immutability.** Merged problem statements and closed answers under `problems/` never change (the sole exception is updating `problems/<name>/solution.py` on an open `MODE = "speedup"` problem with `< 100%` progress when beating the incumbent by `>= 1.25x` or reaching `TARGET`). To fix a flawed statement, submit `my-conjecture-v2`.
+- **Immutability.** Merged problem statements and closed answers under `problems/` never change (the sole exception is updating `problems/<name>/solution.py` on an open `MODE = "speedup"` King-of-the-Hill benchmark when beating the current champion by `>= 1.5x`). To fix a flawed statement, submit `my-conjecture-v2`.
 - **Attribution.** Use the submitting GitHub account for the human operator. Record the model settings for each role as described in [Model run disclosure](#model-run-disclosure).
 - **No self-closing.** Closing a problem that you proposed or formalized is allowed as a retraction, but awards `0`
   points to everyone.

@@ -108,7 +108,7 @@ FORMALIZER = "{formalizer}"
 # RUN_PARAMETERS = {{"temperature": 0.2}}  # optional example
 AGENT = "human"
 MODE = "minimize"  # prefer deterministic "minimize" / "maximize"; wall-clock "speedup" requires 2-maintainer review
-TARGET = 1.0       # TODO: set strict target (speedup: 1.5 <= TARGET <= 3.0 and >= 250 ms baseline batch)
+TARGET = 1.0       # TODO: set strict target for "minimize" / "maximize" (OMIT TARGET on "speedup": log2 arena, >= 250 ms batch)
 CASES = 6
 TIME_LIMIT_S = 15.0
 
@@ -171,9 +171,12 @@ def _pts(item: Dict[str, Any]) -> str:
         return "-"
     if item["tag"] == "classic":
         return f"L{item['level']} {item['level_points']:g} pts"
-    if item["status"] == "open" and item.get("speedup_progress"):
-        rem_pct = round((1.0 - float(item["speedup_progress"])) * 100)
-        return f"{item.get('remaining_points', item['points']):g} pts ({rem_pct}%)"
+    if item.get("mode") == "speedup":
+        if item.get("void") or item.get("self_closed"):
+            return "0 pts"
+        if item.get("best_speedup"):
+            return f"{item['best_speedup']:.2f}x ({item['solver_points']:g} pts)"
+        return "+2 pts/2x"
     if float(item.get("survival_points", item["points"])) < float(item["points"]):
         return f"base {item['points']:g} pts"
     tier = f"T{item['tier']} " if item.get("tier") else ""
@@ -206,7 +209,11 @@ def cmd_ls(args: argparse.Namespace) -> int:
         key=lambda r: (
             r["status"] == "draft",
             r["tag"] != "original",
-            -float(r.get("remaining_points", r["points"]) if r["status"] == "open" else r["points"]),
+            -float(
+                (2.01 if not r.get("best_speedup") else 2.0)
+                if (r["status"] == "open" and r.get("mode") == "speedup")
+                else r["points"]
+            ),
             r["id"],
         ),
     )
@@ -216,10 +223,11 @@ def cmd_ls(args: argparse.Namespace) -> int:
         print("  (none yet - propose one: hee new -p @you)")
         return 0
     width = max(len(r["id"]) for r in rows)
+    ptsw = max([len(_pts(r)) for r in rows] + [10])
     for r in rows:
         title = r["title"] if len(r["title"]) <= 58 else r["title"][:55] + "..."
         kind = "archive" if r["historical"] else r["tag"]
-        print(f"  {r['id']:<{width}}  {kind:<8} {r['domain']:<11} {_label(r):<10} {_pts(r):>10}  {title}")
+        print(f"  {r['id']:<{width}}  {kind:<8} {r['domain']:<11} {_label(r):<10} {_pts(r):>{ptsw}}  {title}")
     return 0
 
 
@@ -245,6 +253,7 @@ def cmd_scores(args: argparse.Namespace) -> int:
     print(f"Points: {cfg['base_points']:g}-pt base floor, +{cfg['points_per_period']:g} per {cfg['period_hours']:g} h open")
     print(f"up to {steps[0][1]:g} on day {steps[0][0]:g}, then " + ", ".join(f"{p:g} from day {d:g}" for d, p in steps[1:]) + " (the most),")
     print(f"credited to proposer, formalizer and solver (up to {cfg['base_points_cap']:g} base-floor bonus pts per person/model);")
+    print(f"speedup tasks are target-free King-of-the-Hill (+{cfg['speedup_points_per_doubling']:g} pts/2x to solvers, up to {cfg['speedup_proposer_cap']:g} co-discovery pts to proposers);")
     print(f"solving a formalized classic problem earns the points of its level ({levels}).\n")
     _board("Proposers & formalizers", snap["proposers"], ["open", "closed", "formalized", "benchmark"], args.top)
     _board("Solvers", snap["solvers"], ["disproofs", "proofs", "solutions", "classic"], args.top)
@@ -359,7 +368,7 @@ def _check_all(root: Path, run_bench: bool = False) -> int:
                     raise ValueError(f"unexpected file {f.name}")
             status = f"{rec.fmt}, {rec.tag}" + (f", pre-check {rep['precheck']}" if "precheck" in rep else "")
             if rec.fmt == "optimize":
-                status += f", target {rep['target']:g}"
+                status += f", target {rep['target']:g}" if rep.get("target") is not None else ", log2 arena"
                 if "baseline_ms" in rep:
                     status += f" (baseline {rep['baseline_ms']} ms)"
                 elif "baseline_score" in rep:
@@ -425,8 +434,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             cand,
             run_lean=args.lean,
             incumbent_source=inc_src,
-            min_partial_speedup=float(cfg.get("min_partial_speedup", 1.5)),
-            min_record_improvement=float(cfg.get("min_record_improvement", 1.25)),
+            speedup_step_ratio=float(cfg.get("speedup_step_ratio", 1.5)),
         )
         extra = f" ({info['eval']['detail']})" if info.get("eval", {}).get("detail") else ""
         print(f"PASS: well-formed {info['kind']} by {info['solver']}{extra}" + (" (compiled with Lean)" if args.lean else ""))

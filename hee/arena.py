@@ -55,7 +55,7 @@ from hee.history import (
     solution_commits,
 )
 from hee.lean import parse_header
-from hee.optimize import parse_solution_meta, speedup_progress
+from hee.optimize import MIN_SPEEDUP_STEP, parse_solution_meta, speedup_doublings
 from hee.registry import (
     ATTRIBUTION_SCHEMA,
     Attribution,
@@ -228,11 +228,13 @@ def problem_speedup_state(
     dirty_sols: Optional[Set[str]] = None,
     commit_ranks: Optional[Dict[str, int]] = None,
     include_dirty_working_tree: bool = False,
+    min_step: float = MIN_SPEEDUP_STEP,
 ) -> Dict[str, Any]:
-    """Resolve chronological speedup milestones (`0 < alpha_1 < ... < alpha_m <= 1.0`) for a `speedup` problem."""
+    """Resolve chronological King-of-the-Hill speedup milestones (`1.0 < S_1 < ... < S_m`) for a `speedup` problem."""
     assert rec.opt is not None
+    import math
+
     sol_rel = f"problems/{rec.id}/{SOLUTION_FILE}"
-    target = float(rec.opt.target)
     now_dt = now or datetime.now(timezone.utc).replace(microsecond=0)
     hist = sol_hist if sol_hist is not None else solution_commits(repo_root, rev=rev)
     ov = overrides if overrides is not None else load_speedup_overrides(repo_root)
@@ -251,7 +253,8 @@ def problem_speedup_state(
 
     authors = {rec.proposer.lower(), rec.formalizer.lower()} - {""}
     milestones: List[Dict[str, Any]] = []
-    prev_prog = 0.0
+    prev_spd = 1.0
+    prev_dbl = 0.0
     has_explicit = False
     self_closed = False
     self_entry: Optional[Dict[str, Any]] = None
@@ -274,19 +277,22 @@ def problem_speedup_state(
         rec_data = _match_speedup_override(ov, rec.id, sha, is_latest) or entry.get("trailers", {}).get(rec.id)
         if rec_data:
             has_explicit = True
-            eff_spd = float(rec_data.get("effective_speedup", rec_data.get("speedup", target)))
+            eff_spd = float(rec_data.get("effective_speedup", rec_data.get("speedup", min_step)))
             pooled_spd = float(rec_data.get("pooled_speedup", eff_spd))
             group_spds = {str(k): round(float(v), 3) for k, v in (rec_data.get("group_speedups") or {}).items()}
-            prog = 1.0 if eff_spd >= target else speedup_progress(eff_spd, target)
         else:
-            eff_spd = target
-            pooled_spd = target
+            if milestones and not entry.get("working_tree"):
+                if meta["solver"].lower() == milestones[-1]["meta"]["solver"].lower():
+                    milestones[-1]["meta"] = meta
+                continue
+            fallback_spd = float(rec.opt.target) if rec.opt.target is not None else max(min_step, prev_spd * min_step)
+            eff_spd = max(fallback_spd, prev_spd * min_step) if milestones else fallback_spd
+            pooled_spd = eff_spd
             group_spds = {}
-            prog = 1.0
 
         is_self = rec.tag != "classic" and meta["solver"].lower() in authors
         if is_self:
-            if not milestones and prog >= 1.0:
+            if not milestones:
                 self_closed = True
                 self_entry = {
                     "sha": sha,
@@ -296,37 +302,41 @@ def problem_speedup_state(
                     "effective_speedup": round(eff_spd, 3),
                     "pooled_speedup": round(pooled_spd, 3),
                 }
-                prev_prog = 1.0
                 break
             continue
 
-        if prog <= prev_prog + 1e-6:
+        if eff_spd <= prev_spd * (1.0 + 1e-6):
             continue
-        delta = round(1.0 - prev_prog, 4) if prog >= 1.0 else round(prog - prev_prog, 4)
-        prev_prog = 1.0 if prog >= 1.0 else prog
+        gain = round(eff_spd / prev_spd, 3)
+        cur_dbl = math.log2(eff_spd)
+        delta_dbl = cur_dbl - prev_dbl
         milestones.append(
             {
                 "sha": sha,
                 "when": entry["when"],
                 "rank": rank,
+                "prev_speedup": round(prev_spd, 3),
                 "effective_speedup": round(eff_spd, 3),
                 "pooled_speedup": round(pooled_spd, 3),
                 "group_speedups": group_spds,
-                "progress": prev_prog,
-                "delta": delta,
+                "gain": gain,
+                "doublings": speedup_doublings(eff_spd),
+                "delta_doublings": round(delta_dbl, 4),
+                "raw_delta_doublings": delta_dbl,
                 "meta": meta,
             }
         )
-        if prev_prog >= 1.0:
-            break
+        prev_spd = eff_spd
+        prev_dbl = cur_dbl
 
     return {
         "milestones": milestones,
-        "progress": prev_prog,
-        "closed": prev_prog >= 1.0,
+        "closed": bool(self_closed),
         "has_explicit_record": has_explicit,
         "best_speedup": milestones[-1]["effective_speedup"] if milestones else 0.0,
         "best_pooled_speedup": milestones[-1]["pooled_speedup"] if milestones else 0.0,
+        "doublings": round(prev_dbl, 4),
+        "raw_doublings": prev_dbl,
         "self_closed": self_closed,
         "self_entry": self_entry,
     }
@@ -362,6 +372,12 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
     solver_base = float(cfg.get("solver_base_points", base_pts))
     solver_base_cap = float(cfg.get("solver_base_cap", base_cap))
     unrev_cap = float(cfg.get("unreviewed_max_points", steps[0][1] if steps else 5.0))
+    spd_step = float(cfg.get("speedup_step_ratio", MIN_SPEEDUP_STEP))
+    spd_per_dbl = float(cfg.get("speedup_points_per_doubling", 2.0))
+    spd_max_pts = float(cfg.get("speedup_max_points", 50.0))
+    spd_prop_base = float(cfg.get("speedup_proposer_base", 1.0))
+    spd_prop_per_dbl = float(cfg.get("speedup_proposer_per_doubling", 1.0))
+    spd_prop_cap = float(cfg.get("speedup_proposer_cap", 5.0))
 
     def added(path: Path) -> datetime:
         return commits.get(path.relative_to(repo_root).as_posix(), (now, ""))[0]
@@ -512,7 +528,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         if rec.opt is not None:
             item.update(
                 mode=rec.opt.mode,
-                target=_num(rec.opt.target),
+                target=(_num(rec.opt.target) if rec.opt.target is not None else None),
                 runtime=rec.opt.runtime,
                 baseline_path=rec.opt.baseline_path.relative_to(repo_root).as_posix(),
                 baseline_text=rec.baseline_text,
@@ -574,8 +590,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         closer_rank = opened_rank
         solver_aff = ""
         speedup_slices: List[Tuple[datetime, int, Dict[str, Any], Optional[Dict[str, Any]], float]] = []
-        locked_surv = 0.0
-        rem_share = 1.0
+        raw_speedup_doublings = 0.0
 
         if is_speedup:
             sp_state = problem_speedup_state(
@@ -588,6 +603,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 dirty_sols=dirty_sols,
                 commit_ranks=commit_ranks,
                 include_dirty_working_tree=(as_of is None),
+                min_step=spd_step,
             )
             crel = f"problems/{rec.id}/{SOLUTION_FILE}"
             if sp_state["self_closed"] and sp_state["self_entry"] is not None:
@@ -616,10 +632,10 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     solver_pairs=[[h, m] for h, m in c_pairs],
                     method=smeta.get("method", ""),
                 )
-                rem_share = 0.0
             else:
                 ms = sp_state["milestones"]
-                show_records = bool(ms) and (not sp_state["closed"] or len(ms) > 1 or sp_state["has_explicit_record"])
+                raw_speedup_doublings = float(sp_state["raw_doublings"])
+                cum_solver_pts = 0.0
                 pub_records: List[Dict[str, Any]] = []
                 for m_idx, m in enumerate(ms):
                     m_meta = m["meta"]
@@ -627,55 +643,59 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     m_pairs = attr_pairs(m_attr)
                     m_end = max(m["when"], opened)
                     m_hours = max(0.0, (m_end - opened).total_seconds() / 3600.0)
-                    slice_surv = m["delta"] * _surv_at_hours(m_hours)
-                    locked_surv += slice_surv
-                    rec_row: Optional[Dict[str, Any]] = None
-                    if show_records:
-                        rec_row = {
-                            "sha": m["sha"][:12] if m["sha"] else "",
-                            "at": format_iso(m_end),
-                            "hours": round(m_hours, 1),
-                            "speedup": m["effective_speedup"],
-                            "pooled_speedup": m["pooled_speedup"],
-                            "progress": m["progress"],
-                            "delta": m["delta"],
-                            "points": 0,
-                            "solver": m_meta["solver"],
-                            "solver_agent": m_meta["agent"],
-                            "solver_badge": " + ".join(m_attr.badges()),
-                            "solver_models": m_attr.scored_models,
-                            "solver_harnesses": m_attr.scored_harnesses,
-                            "solver_pairs": [[h, mod] for h, mod in m_pairs],
-                            "method": m_meta.get("method", ""),
-                        }
-                        if m.get("group_speedups"):
-                            rec_row["group_speedups"] = m["group_speedups"]
-                        if m_meta.get("affiliation"):
-                            rec_row["solver_affiliation"] = m_meta["affiliation"]
-                        pub_records.append(rec_row)
-                    speedup_slices.append((m_end, m_idx, m, rec_row, slice_surv))
+                    if void or rec.historical:
+                        slice_pts = 0.0
+                    else:
+                        raw_m_pts = spd_per_dbl * float(m["raw_delta_doublings"])
+                        slice_pts = max(0.0, min(spd_max_pts - cum_solver_pts, raw_m_pts))
+                        cum_solver_pts += slice_pts
+                    rec_row: Dict[str, Any] = {
+                        "sha": m["sha"][:12] if m["sha"] else "",
+                        "at": format_iso(m_end),
+                        "hours": round(m_hours, 1),
+                        "prev_speedup": m["prev_speedup"],
+                        "speedup": m["effective_speedup"],
+                        "pooled_speedup": m["pooled_speedup"],
+                        "gain": m["gain"],
+                        "doublings": m["doublings"],
+                        "delta_doublings": m["delta_doublings"],
+                        "points": 0,
+                        "solver": m_meta["solver"],
+                        "solver_agent": m_meta["agent"],
+                        "solver_badge": " + ".join(m_attr.badges()),
+                        "solver_models": m_attr.scored_models,
+                        "solver_harnesses": m_attr.scored_harnesses,
+                        "solver_pairs": [[h, mod] for h, mod in m_pairs],
+                        "method": m_meta.get("method", ""),
+                    }
+                    if m.get("group_speedups"):
+                        rec_row["group_speedups"] = m["group_speedups"]
+                    if m_meta.get("affiliation"):
+                        rec_row["solver_affiliation"] = m_meta["affiliation"]
+                    pub_records.append(rec_row)
+                    speedup_slices.append((m_end, m_idx, m, rec_row, slice_pts))
 
-                if pub_records:
-                    item["speedup_records"] = pub_records
-                    item["attribution"]["speedup_solvers"] = [m["meta"]["attribution"].run_disclosure() for m in ms]
-
-                rem_share = round(max(0.0, 1.0 - sp_state["progress"]), 4)
-                if sp_state["closed"] and ms:
+                item["status"] = "open"
+                item["next_target_speedup"] = round((sp_state["best_speedup"] if ms else 1.0) * spd_step, 3)
+                if ms:
                     last_m = ms[-1]
                     lmeta = last_m["meta"]
                     closer_attr = lmeta["attribution"]
                     item["attribution"]["solver"] = closer_attr.run_disclosure()
+                    item["attribution"]["speedup_solvers"] = [m["meta"]["attribution"].run_disclosure() for m in ms]
                     c_pairs = attr_pairs(closer_attr)
-                    end = max(last_m["when"], opened)
-                    closer_rank = last_m["rank"]
+                    last_end = max(last_m["when"], opened)
                     solver_aff = lmeta.get("affiliation", "")
                     if solver_aff:
                         item["solver_affiliation"] = solver_aff
                     item.update(
-                        status="solved",
-                        closed_at=format_iso(end),
-                        closing_path=crel,
-                        closing_kind=SOLUTION_FILE,
+                        best_speedup=sp_state["best_speedup"],
+                        best_pooled_speedup=sp_state["best_pooled_speedup"],
+                        doublings=sp_state["doublings"],
+                        speedup_records=pub_records,
+                        champion_path=crel,
+                        partial_closing_path=crel,
+                        record_at=format_iso(last_end),
                         machine_checked=True,
                         solver=lmeta["solver"],
                         solver_agent=lmeta["agent"],
@@ -685,21 +705,6 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                         solver_pairs=[[h, m] for h, m in c_pairs],
                         method=lmeta.get("method", ""),
                     )
-                    if sp_state["has_explicit_record"]:
-                        item["best_speedup"] = sp_state["best_speedup"]
-                        item["best_pooled_speedup"] = sp_state["best_pooled_speedup"]
-                        item["speedup_progress"] = 1.0
-                else:
-                    item["status"] = "open"
-                    if ms:
-                        item.update(
-                            best_speedup=sp_state["best_speedup"],
-                            best_pooled_speedup=sp_state["best_pooled_speedup"],
-                            speedup_progress=round(sp_state["progress"], 4),
-                            locked_survival_points=round(locked_surv, 4),
-                            remaining_share=rem_share,
-                            partial_closing_path=crel,
-                        )
         elif closers:
             closer = closers[0]
             info = read_closer(rec, closer, run_lean=run_lean, run_bench=False)
@@ -741,16 +746,14 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             continue
 
         if is_speedup:
-            if void or item.get("self_closed"):
+            if void or item.get("self_closed") or classic:
                 surv = 0.0
-            elif closed:
-                surv = locked_surv
+            elif raw_speedup_doublings > 0.0:
+                raw_prop = spd_prop_base + spd_prop_per_dbl * raw_speedup_doublings
+                cap = spd_prop_cap if acc is not None else min(spd_prop_cap, unrev_cap)
+                surv = min(cap, raw_prop)
             else:
-                cur_full_surv = _surv_at_hours(hours)
-                surv = locked_surv + rem_share * cur_full_surv
-                if "remaining_share" in item:
-                    rem_pool = level_pts if classic else max(solver_base, cur_full_surv)
-                    item["remaining_points"] = _num(rem_share * rem_pool)
+                surv = 0.0
         else:
             surv = (0.0 if not closed else level_pts) if classic else _surv_at_hours(hours)
             if void:
@@ -763,8 +766,9 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         prob_pts = max(base_pts, surv) if valid_orig else surv
 
         if valid_orig:
-            raw_tier = difficulty_tier(hours, steps)
-            item["tier"] = raw_tier if acc else min(1, raw_tier)
+            if not is_speedup:
+                raw_tier = difficulty_tier(hours, steps)
+                item["tier"] = raw_tier if acc else min(1, raw_tier)
             if hours >= bench_hours:
                 if acc:
                     item.update(stage="dataset" if closed else "benchmark", reviewer=acc.get("reviewer", ""),
@@ -810,7 +814,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 )
             else:
                 seen_solvers_for_prob: Set[str] = set()
-                for m_end, m_idx, m, rec_row, slice_surv in speedup_slices:
+                for m_end, m_idx, m, rec_row, slice_pts in speedup_slices:
                     m_meta = m["meta"]
                     s_handle = m_meta["solver"]
                     if s_handle and s_handle != BOT:
@@ -823,7 +827,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     pending_closed.append(
                         (
                             m_end, rec.id, m_idx, item, rec_row, s_handle, m_meta["agent"], m_meta["attribution"],
-                            classic, m["delta"] * level_pts, slice_surv, m["delta"], False,
+                            classic, slice_pts if classic else 0.0, slice_pts, 0.0, False,
                         )
                     )
         else:
@@ -1127,10 +1131,12 @@ def _problem_row(item: Dict[str, Any]) -> Dict[str, Any]:
         "points": item["points"],
         "statement": item["statement"],
         "code": item["source_text"],
-        "attribution": {k: v for k, v in item["attribution"].items() if k != "solver"},
+        "attribution": {k: v for k, v in item["attribution"].items() if k not in ("solver", "speedup_solvers")},
     }
     if item["format"] == "optimize":
-        row["target"] = item["target"]
+        row["mode"] = item.get("mode", "")
+        if item.get("target") is not None:
+            row["target"] = item["target"]
         row["runtime"] = item.get("runtime", "cpu")
         row["baseline_code"] = item.get("baseline_text", "")
     return row

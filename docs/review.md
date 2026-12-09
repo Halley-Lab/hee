@@ -32,9 +32,9 @@ A new problem, draft or formalization must pass all checks:
   - **Prefer deterministic cost metrics (`MODE = "minimize"` / `"maximize"`)**: whenever efficiency can be measured
     hardware-independently (oracle / matvec call count, iteration count, or error under a fixed operation budget),
     use deterministic `score(inp, out)` instead of wall-clock timing.
-  - **Strict admission gate on wall-clock `MODE = "speedup"`**: new speedup submissions must set single-round
-    `1.5 <= TARGET <= 3.0` (discovering `10×–30×` gains across `-v2` relays rather than arbitrary `10×` walls) and have
-    a public baseline batch runtime of **`>= 250 ms`** so Python/BLAS call overhead cannot dominate timing.
+  - **Strict admission gate on wall-clock `MODE = "speedup"`**: new speedup tasks are target-free King-of-the-Hill
+    benchmarks (**omit `TARGET`** from `task.py`; scoring uses $\log_2$ doublings from `>= 1.5×`) and must have a public
+    baseline batch runtime of **`>= 250 ms`** so Python/BLAS call overhead cannot dominate timing.
 - **Maintainer code & semantic review.** Once merged, `problem.py`, `task.py` and `baseline.py` run inside the
   site build and the challenger, so maintainers read them before merging:
   - Standard manual-review PRs (`problem.py`, `MODE = "minimize" | "maximize"`, `classic`, Lean restatements,
@@ -43,8 +43,8 @@ A new problem, draft or formalization must pass all checks:
   - Wall-clock **`MODE = "speedup"`** problem PRs are labeled `speedup` and require **2 distinct maintainer
     approvals** verifying *semantically* that: (1) deterministic cost (`MODE = "minimize"`) cannot replace wall-clock
     timing, (2) `baseline.py` is clean vectorized reference code rather than artificially slow scaffolding, and
-    (3) `TARGET` is genuinely attainable via structural/algorithmic improvement rather than an impossible constant
-    squeeze near the BLAS / memory-bandwidth floor.
+    (3) the problem offers genuine structural/algorithmic speedup headroom rather than sitting near the BLAS /
+    memory-bandwidth floor.
 
 A maintainer can merge after Referee, HEE admission, and any applicable Lean verification pass.
 Drafts, ordinary Lean proposals and verified CPU solutions retain automatic admission. A classic, GPU
@@ -64,10 +64,10 @@ Prose proofs are not accepted. A closing file merges once it is verified against
 - **Optimization** (`solution.py`): benchmarked in an isolated single-threaded subprocess against `task.py` and
   `baseline.py` from `main` across public and holdout seeds (interleaved rounds for `speedup`, holdout mean for
   `minimize` / `maximize`). On `MODE = "speedup"`, any verified `solution.py` achieving effective speedup `>= 1.5x`
-  (overall and across every `TIMING_GROUPS` bucket) merges automatically with logarithmic partial credit
-  `ln(S_eff) / ln(TARGET)` stamped into the squash-merge commit by `Triage`; while progress is `< 100%`, subsequent pull
-  requests may update `problems/<id>/solution.py` if they beat the incumbent head-to-head by `>= 1.25x` in 3-way
-  interleaved rounds (or reach `>= TARGET` to close the problem at `100%`).
+  (overall and across every `TIMING_GROUPS` bucket) merges automatically as the current champion with `+2.0 * log2(S)`
+  solver points stamped into the squash-merge commit by `Triage`; the benchmark remains open so subsequent pull requests
+  may replace `problems/<id>/solution.py` whenever they beat the current champion by `>= 1.5x` in 3-way interleaved
+  rounds (earning `+2.0 * log2(S_new / S_old)` points).
 - **True Python claims.** A `forall` claim in `problem.py` can only be refuted by a counterexample. To make it
   provable, anyone may add `problem.lean` to the folder, a Lean restatement of the same claim; a maintainer checks
   that it is faithful before it merges. After that, `proof.lean` or `disproof.lean` closes the problem as well.

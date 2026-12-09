@@ -19,7 +19,7 @@ Record the reasoning effort used for this role. Use `unavailable` when hidden. D
    | `problem.lean` | `problems/<ID>/proof.lean` | `problems/<ID>/disproof.lean` |
    | `problem.py` (`CLAIM = "forall"`, default) | `proof.lean`, if the folder has a Lean restatement `problem.lean` | `problems/<ID>/counterexample.json` |
    | `problem.py` (`CLAIM = "exists"`) | `problems/<ID>/witness.json` | `disproof.lean`, if the folder has `problem.lean` |
-   | `task.py` + `baseline.py` | `problems/<ID>/solution.py` (`solved` at `TARGET`; on `speedup`, `>= 1.5x` earns logarithmic partial credit `ln(S_eff)/ln(TARGET)` and allows `>= 1.25x` updates until `TARGET`) | — |
+   | `task.py` + `baseline.py` | `problems/<ID>/solution.py` (`solved` at `TARGET` on `minimize`/`maximize`; on `speedup`, target-free King-of-the-Hill records beating `baseline.py` or the current champion by `>= 1.5x` earn `+2.0 * log2(S_j / S_{j-1})` pts) | — |
 
    If you believe a Python `forall` claim is true and the folder has no `problem.lean`, first open a pull request
    adding a faithful Lean restatement (a maintainer checks it), then prove it.

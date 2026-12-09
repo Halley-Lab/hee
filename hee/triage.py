@@ -43,7 +43,7 @@ from hee.formats import (
     read_closer,
 )
 from hee.history import SPEEDUP_TRAILER_PREFIX, added_commits
-from hee.optimize import _const_map, parse_solution_meta, speedup_progress
+from hee.optimize import MIN_SPEEDUP_STEP, _const_map, parse_solution_meta, speedup_doublings
 from hee.registry import check_attribution
 from hee.sandbox import ID_RE, parse_front_matter
 
@@ -73,6 +73,9 @@ def _open_problem_points(repo_root: Path, rec: Record, cfg: Dict[str, Any]) -> f
     """Compute an open original problem's current points purely from git commit timestamps (zero code execution)."""
     if rec.tag != "original" or rec.historical or rec.formal_path is None:
         return 0.0
+    if rec.opt is not None and rec.opt.mode == "speedup":
+        sp = problem_speedup_state(repo_root, rec, rev="HEAD")
+        return float(cfg.get("speedup_points_per_doubling", 2.0)) * float(sp["doublings"])
     now = datetime.now(timezone.utc).replace(microsecond=0)
     accepted = False
     for d in load_decisions(repo_root):
@@ -454,7 +457,7 @@ def _load_verified_speedup_records(
         if isinstance(r, dict) and isinstance(r.get("id"), str)
     }
     cfg = load_config(repo_root)
-    min_part = float(cfg.get("min_partial_speedup", 1.5))
+    step_ratio = float(cfg.get("speedup_step_ratio", MIN_SPEEDUP_STEP))
     validated: List[Dict[str, Any]] = []
     for pid in speedup_pids:
         raw = by_id.get(pid)
@@ -470,20 +473,28 @@ def _load_verified_speedup_records(
             pooled = float(raw.get("pooled_speedup", eff))
         except (KeyError, TypeError, ValueError):
             return False, [], f"Invalid speedup numbers in Referee verdict for {pid}"
-        if not (math.isfinite(eff) and math.isfinite(pooled) and eff >= min_part):
-            return False, [], f"Speedup {eff}x below minimum {min_part:g}x for {pid}"
-        target = float(rec.opt.target)
-        prog = 1.0 if eff >= target else speedup_progress(eff, target)
-        if prog <= float(cur["progress"]) + 1e-6:
-            return False, [], f"Speedup progress {prog} does not exceed {cur['progress']} on {pid}"
+        if not (math.isfinite(eff) and math.isfinite(pooled) and eff >= step_ratio):
+            return False, [], f"Speedup {eff}x below minimum {step_ratio:g}x for {pid}"
+        prev_best = float(cur["best_speedup"])
+        if prev_best > 0.0:
+            if eff <= prev_best + 1e-6:
+                return False, [], f"Speedup {eff}x does not exceed current champion {prev_best}x on {pid}"
+            gain = float(raw.get("improvement_over_incumbent", eff / prev_best))
+            if not math.isfinite(gain) or gain + 1e-6 < step_ratio:
+                return False, [], f"Head-to-head gain {gain:.3f}x below required {step_ratio:g}x over champion on {pid}"
         clean_rec: Dict[str, Any] = {
             "id": pid,
-            "outcome": "solved" if prog >= 1.0 else "partial",
+            "outcome": "record",
             "effective_speedup": round(eff, 3),
             "pooled_speedup": round(pooled, 3),
-            "target": target,
-            "progress": prog,
+            "doublings": speedup_doublings(eff),
         }
+        if prev_best > 0.0:
+            if "incumbent_speedup" in raw:
+                clean_rec["incumbent_speedup"] = round(float(raw["incumbent_speedup"]), 3)
+            clean_rec["improvement_over_incumbent"] = round(
+                float(raw.get("improvement_over_incumbent", eff / prev_best)), 3
+            )
         if isinstance(raw.get("group_speedups"), dict) and raw["group_speedups"]:
             clean_rec["group_speedups"] = {
                 str(k): round(float(v), 3) for k, v in raw["group_speedups"].items()
@@ -599,7 +610,7 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
         note = ""
         if speedup_records:
             parts = [
-                f"`{r['id']}`: **{r['effective_speedup']:g}×** ({r['progress'] * 100:.1f}% of {r['target']:g}× target)"
+                f"`{r['id']}`: **{r['effective_speedup']:g}×** ({r['doublings']:.2f} doublings)"
                 for r in speedup_records
             ]
             note = " (" + ", ".join(parts) + ")"

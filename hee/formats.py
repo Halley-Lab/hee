@@ -392,10 +392,8 @@ def read_closer(
     run_lean: bool = False,
     run_bench: bool = True,
     *,
-    allow_partial: bool = True,
     incumbent_source: Optional[str] = None,
-    min_partial_speedup: float = 1.5,
-    min_record_improvement: float = 1.25,
+    speedup_step_ratio: float = 1.5,
 ) -> Dict[str, Any]:
     """Validate a closing file (`proof.lean`, `disproof.lean`, `counterexample.json`, `witness.json`, `solution.py`)."""
     if rec.is_draft:
@@ -412,10 +410,8 @@ def read_closer(
             rec.opt,
             path,
             run_bench=run_bench,
-            allow_partial=allow_partial,
             incumbent_source=incumbent_source,
-            min_partial_speedup=min_partial_speedup,
-            min_record_improvement=min_record_improvement,
+            speedup_step_ratio=speedup_step_ratio,
         )
     outcome = allowed[path.name]
     info: Dict[str, Any] = {"outcome": outcome, "machine": True, "path": path, "kind": path.name}

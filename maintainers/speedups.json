@@ -1,0 +1,53 @@
+{
+  "records": [
+    {
+      "id": "decaying-causal-attention",
+      "sha": "665cc69c965f77f30ebf9167289bbe9516d0d9f5",
+      "effective_speedup": 15.24,
+      "pooled_speedup": 15.24,
+      "reviewer": "@jweihe",
+      "date": "2026-12-09T04:55:00Z",
+      "note": "Historical Ubuntu CI referee measurement from PR #9 (372.8 ms -> 24.5 ms)."
+    },
+    {
+      "id": "decaying-causal-attention-v2",
+      "sha": "c51a7d2adb49a449d732f7de26a27400d5d016d1",
+      "effective_speedup": 14.85,
+      "pooled_speedup": 14.85,
+      "reviewer": "@jweihe",
+      "date": "2026-12-09T04:55:00Z",
+      "note": "Historical Ubuntu CI referee measurement from PR #16 (880.4 ms -> 59.4 ms)."
+    },
+    {
+      "id": "certified-asymmetric-uot",
+      "sha": "89a7081fd2efef10651193436d74b395d3a99fe8",
+      "effective_speedup": 11.75,
+      "pooled_speedup": 11.75,
+      "reviewer": "@jweihe",
+      "date": "2026-12-09T04:55:00Z",
+      "note": "Historical Ubuntu CI referee measurement from PR #45 job 145577917936 (115.3 ms -> 9.8 ms)."
+    },
+    {
+      "id": "near-coincident-sinkhorn-divergence",
+      "sha": "bc07f2a13b689f489923fbb9ff86c64f78d1fecb",
+      "effective_speedup": 15.11,
+      "pooled_speedup": 15.11,
+      "reviewer": "@jweihe",
+      "date": "2026-12-09T04:55:00Z",
+      "note": "Historical Ubuntu CI referee measurement from PR #47 job 145703706265 (526.4 ms -> 35.2 ms)."
+    },
+    {
+      "id": "near-coincident-sinkhorn-divergence-v2",
+      "sha": "12b9c5c0c7ac43bb24bcb13904f505481f34c9b9",
+      "effective_speedup": 10.331,
+      "pooled_speedup": 10.89,
+      "group_speedups": {
+        "delta-16": 10.331,
+        "delta-20": 11.389
+      },
+      "reviewer": "@jweihe",
+      "date": "2026-12-09T04:55:00Z",
+      "note": "Historical Ubuntu CI referee measurement from PR #95 job 147676205207 (62.1 ms -> 5.7 ms; delta-16=10.331x, delta-20=11.389x)."
+    }
+  ]
+}

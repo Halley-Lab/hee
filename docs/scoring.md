@@ -19,23 +19,22 @@ The tier is how long the problem survived; for an open problem it is the tier re
 
 | Problem | Proposer and formalizer | Solver |
 | --- | --- | --- |
-| **Original** | the problem's points (1-pt floor, 5-pt bonus cap; remaining share only after partial speedup records) | the problem's points when closed, or marginal logarithmic percentage slices on `speedup` tasks (1-pt floor, 5-pt bonus cap) |
+| **Original** *(Lean, Python, `minimize` / `maximize`)* | the problem's survival points (1-pt floor, 5-pt bonus cap) | the problem's survival points when closed (1-pt floor, 5-pt bonus cap) |
+| **Original** *(`MODE = "speedup"`)* | co-discovery credit `min(5, 1 + log₂ S_best)` once sped up (1-pt base floor when unchallenged) | `+2.0 · log₂(S_j / S_{j-1})` pts per `≥ 1.5×` record step (`+2 pts` per `2×` doubling, up to 50 pts) |
 | **Classic** *(known open problem)* | 0 | 20 or 50 by difficulty level |
 
-## Proportional speedup scoring (`MODE = "speedup"`)
+## King-of-the-Hill speedup scoring (`MODE = "speedup"`)
 
-Wall-clock speedup challenges (`MODE = "speedup"`) award **continuous logarithmic partial credit** instead of an all-or-nothing cliff, aligning solver incentives and removing any reward for setting inflated targets:
+Wall-clock speedup challenges (`MODE = "speedup"`) have **no fixed `TARGET`**. Instead, `baseline.py` starts as the `1.0×` initial reference and the problem runs as an open-ended **King-of-the-Hill ($\log_2$ doubling) arena**:
 
-- **Effective speedup & logarithmic share.** Let $S_{\text{eff}}$ be the candidate's median single-threaded speedup over `baseline.py` on holdout cases (for tasks with `TIMING_GROUPS`, the bottleneck across pooled and all timing groups: $S_{\text{eff}} = \min(S_{\text{pooled}}, \min_g S_g)$). Any verified submission with **$S_{\text{eff}} \ge 1.5\times$** unlocks logarithmic progress share
-  $$\alpha(S_{\text{eff}}) = \min\!\left(1,\; \frac{\ln S_{\text{eff}}}{\ln T}\right)$$
-  where $T$ is `TARGET` (for example, $5.30\times$ toward a $10\times$ target unlocks $\ln 5.30 / \ln 10 = \mathbf{72.43\%}$; reaching $S_{\text{eff}} \ge T$ unlocks **100%** and closes the problem).
-- **Incremental record breaking (`>= 1.25x` step) & marginal payouts.** While $\alpha < 1$, `problems/<id>/solution.py` merges automatically and the problem stays **Open** for further improvements. To overwrite an incumbent partial `solution.py`, a new submission must either beat the incumbent head-to-head on the same runner by **`>= 1.25x`** ($S_{\text{eff, new}} / S_{\text{eff, inc}} \ge 1.25$) or reach full **`>= TARGET`** (`100%`). Milestone $j$ advancing progress from $\alpha_{j-1}$ to $\alpha_j$ at merge time $t_j$ earns **only the newly unlocked delta**:
-  $$P_{\text{solver}, j} = (\alpha_j - \alpha_{j-1}) \cdot P(t_j)$$
-  (with the `< 24 h` fast-solve floor scaled proportionally to $(\alpha_j - \alpha_{j-1}) \cdot 1$ pt). Total solver payouts across all milestones never exceed 100% of the problem's survival trajectory.
-- **Proportional freezing of proposer survival points.** When milestone $j$ unlocks $\Delta\alpha_j = \alpha_j - \alpha_{j-1}$ at time $t_j$, that $\Delta\alpha_j$ fraction of the proposer's (and formalizer's) survival score is immediately settled and frozen at $P(t_j)$; only the remaining unsolved share $(1 - \alpha_m)$ continues accruing with time $t$:
-  $$P_{\text{proposer}}(t) = \sum_{j=1}^{m} (\alpha_j - \alpha_{j-1}) P(t_j) + (1 - \alpha_m) P(t)$$
-  Setting an unrealistically high `TARGET` therefore yields no unearned full-rate survival points once solvers achieve partial speedups.
-- **Trusted CI measurement.** Speedup ratios are never typed by contributors: the isolated `Referee` CI workflow benchmarks `solution.py` and uploads a verified verdict artifact, which `Triage` validates and stamps as an `HEE-Speedup-Record` JSON trailer in the squash-merge commit on `main` (with `maintainers/speedups.json` available for maintainer-verified GPU runs).
+- **No arbitrary target & `≥ 1.5×` record steps.** Let $S_{\text{eff}}$ be a candidate `solution.py`'s median single-threaded speedup over `baseline.py` on holdout cases (for tasks with `TIMING_GROUPS`, the bottleneck across pooled and all timing groups: $S_{\text{eff}} = \min(S_{\text{pooled}}, \min_g S_g)$). The first verified submission achieving **$S_{\text{eff}} \ge 1.5\times$** merges automatically and becomes the current champion. Because there is no closing `TARGET`, the benchmark remains **Open**: any later solver whose `solution.py` beats the current champion by **`>= 1.5×`** in 3-way interleaved rounds on the same CI runner ($S_{\text{eff, new}} / S_{\text{eff, inc}} \ge 1.5$) replaces `problems/<id>/solution.py` and becomes the new champion.
+- **$\log_2$ doubling ladder for solvers (`+2 pts` per `2×` doubling).** Milestone $j$ advancing the best effective speedup from $S_{j-1}$ to $S_j$ (with $S_0 = 1.0$) awards marginal base-2 doubling points:
+  $$P_{\text{solver}, j} = 2.0 \cdot \log_2\!\left(\frac{S_j}{S_{j-1}}\right)$$
+  For example, a `2×` speedup earns **2.0 pts**, `4×` earns **4.0 pts**, `8×` earns **6.0 pts**, and `16×` earns **8.0 pts**; across sequential champions, payouts telescope so total solver credit equals $2.0 \cdot \log_2(S_m)$ (capped at **50** points per problem).
+- **Co-discovery proposer credit (no survival-clock farming).** Because `speedup` benchmarks never close at a fixed target, proposers and formalizers do **not** accrue time-based survival points by blocking solvers. An unchallenged `speedup` benchmark sits at the standard **1-point** base floor (subject to the 5-point base-bonus cap); once solvers achieve verified speedups ($S_m \ge 1.5\times$), the proposer (and formalizer, if distinct) earns co-discovery credit
+  $$P_{\text{proposer}} = \min\!\Big(5.0,\; 1.0 + 1.0 \cdot \log_2(S_m)\Big)$$
+  (`2 pts` at `2×`, `3 pts` at `4×`, `4 pts` at `8×`, `5 pts` max from `16×` upward). Proposers are therefore rewarded for **fertile benchmarks with genuine algorithmic headroom** rather than unattainable BLAS walls.
+- **Trusted CI measurement.** Speedup ratios are never typed by contributors: the isolated `Referee` CI workflow benchmarks `solution.py` and uploads a verified verdict artifact, which `Triage` validates and stamps as an `HEE-Speedup-Record` JSON trailer in the squash-merge commit on `main` (with `maintainers/speedups.json` available for historical backfills and maintainer-verified GPU runs).
 
 - **Clock.** Starts when `problem.lean`, `problem.py`, or `task.py` + `baseline.py` is merged into `main` and stops when the first valid closing
   file is merged. Times are git merge times, the same on the command line and on the website; nothing typed into a

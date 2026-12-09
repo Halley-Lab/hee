@@ -48,11 +48,12 @@ from hee.history import git_file_at
 from hee.registry import check_attribution
 from hee.sandbox import ID_RE, search_solution
 
-NOUN = {"proved": "proof", "disproved": "disproof", "solved": "solution", "partial": "partial speedup solution"}
+NOUN = {"proved": "proof", "disproved": "disproof", "solved": "solution", "record": "speedup record"}
 EXEC_NOTE = "a maintainer reads the Python code before merging, since trusted workflows run it once it is on main."
 SPEEDUP_NOTE = (
-    "wall-clock speedup problems require 2 maintainer approvals verifying semantic attainability, clean vectorized "
-    'baseline code, and why deterministic `MODE = "minimize"` cannot replace timing.'
+    "wall-clock speedup problems are target-free King-of-the-Hill benchmarks requiring 2 maintainer approvals "
+    'verifying semantic speedup headroom, clean vectorized baseline code, and why deterministic `MODE = "minimize"` '
+    "cannot replace timing."
 )
 BASELINE_SEEDS = (7, 11, 23)
 PROTECTED = ("maintainers/", "challenges/", "hee.json")
@@ -94,7 +95,7 @@ def review_changes(
 def _base_open_partial_speedup(
     repo_root: Path, base: str, pid: str, base_files_for_pid: Set[str]
 ) -> Optional[Dict[str, Any]]:
-    """If `pid` on `base` is an open partial `speedup` problem (`0 < progress < 1`), return its incumbent state."""
+    """If `pid` on `base` is an open `speedup` problem with an incumbent `solution.py`, return its champion state."""
     if not ({README_FILE, TASK_FILE, BASELINE_FILE, SOLUTION_FILE} <= base_files_for_pid):
         return None
     pdir = repo_root / "problems" / pid
@@ -105,13 +106,13 @@ def _base_open_partial_speedup(
     if rec.fmt != "optimize" or rec.opt is None or rec.opt.mode != "speedup":
         return None
     sp = problem_speedup_state(repo_root, rec, rev=base)
-    if sp["closed"] or sp["self_closed"] or sp["progress"] >= 1.0:
+    if sp["closed"] or sp["self_closed"]:
         return None
     inc_src = git_file_at(repo_root, base, f"problems/{pid}/{SOLUTION_FILE}")
     if not inc_src:
         return None
     return {
-        "progress": sp["progress"],
+        "doublings": sp["doublings"],
         "best_speedup": sp["best_speedup"],
         "incumbent_source": inc_src,
     }
@@ -344,12 +345,13 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
     elif rec.fmt == "optimize":
         needs.add("review")
         review_tail = SPEEDUP_NOTE if rep.get("mode") == "speedup" else EXEC_NOTE
+        t_note = f", target {rep['target']:g}" if rep.get("target") is not None else ", log2 arena"
         if rec.runtime == "gpu":
-            notes.append(f"problems/{pid}: GPU optimization problem ({rep['mode']}, target {rep['target']:g}) passes static checks; "
+            notes.append(f"problems/{pid}: GPU optimization problem ({rep['mode']}{t_note}) passes static checks; "
                          f"needs a maintainer/GPU check ({review_tail})")
         else:
             binfo = f"{rep['baseline_ms']} ms" if "baseline_ms" in rep else f"baseline {rep.get('baseline_score', '')}"
-            notes.append(f"problems/{pid}: optimization problem ({rep['mode']}, target {rep['target']:g}, {binfo}) verified; "
+            notes.append(f"problems/{pid}: optimization problem ({rep['mode']}{t_note}, {binfo}) verified; "
                          + review_tail)
     elif rec.fmt == "python":
         needs.add("review")
@@ -396,10 +398,11 @@ def _review_formalization(pdir, pid, added_set, records, snap, author, privilege
     elif rec.fmt == "optimize":
         needs.add("review")
         review_tail = SPEEDUP_NOTE if rep.get("mode") == "speedup" else EXEC_NOTE
+        t_note = f", target {rep['target']:g}" if rep.get("target") is not None else ", log2 arena"
         if rec.runtime == "gpu":
             notes.append(f"problems/{pid}/{fname}: GPU optimization formalization of {pid}; needs a maintainer/GPU check ({review_tail})")
         else:
-            notes.append(f"problems/{pid}/{fname}: optimization formalization ({rep['mode']}, target {rep['target']:g}) of {pid} verified; "
+            notes.append(f"problems/{pid}/{fname}: optimization formalization ({rep['mode']}{t_note}) of {pid} verified; "
                          + review_tail)
     elif rec.fmt == "lean":
         needs.add("lean")
@@ -449,22 +452,20 @@ def _review_closer(
         raise ValueError(f"add only one closing file to {pid}, got {sorted(added_set)}.")
     cname = next(iter(added_set))
     rec = load_record(pdir)
+    step_ratio = float(cfg.get("speedup_step_ratio", 1.5))
     info = read_closer(
         rec,
         pdir / cname,
         run_lean=run_lean,
         incumbent_source=partial_info["incumbent_source"] if partial_info is not None else None,
-        min_partial_speedup=float(cfg.get("min_partial_speedup", 1.5)),
-        min_record_improvement=float(cfg.get("min_record_improvement", 1.25)),
+        speedup_step_ratio=step_ratio,
     )
     if partial_info is not None and info.get("eval"):
-        ev_prog = float(info["eval"].get("progress", 0.0))
-        prev_prog = float(partial_info["progress"])
-        if ev_prog <= prev_prog + 1e-6:
+        ev_spd = float(info["eval"].get("effective_speedup", 0.0))
+        prev_spd = float(partial_info["best_speedup"])
+        if ev_spd <= prev_spd + 1e-6:
             raise ValueError(
-                f"{pid}/{cname}: effective speedup {info['eval'].get('effective_speedup', 0):g}x "
-                f"({ev_prog * 100:.1f}%) does not advance the recorded progress "
-                f"({partial_info['best_speedup']:g}x, {prev_prog * 100:.1f}%)."
+                f"{pid}/{cname}: effective speedup {ev_spd:g}x does not advance the recorded champion ({prev_spd:g}x)."
             )
     if not rec.historical:
         _, c_warns = check_attribution(info["raw_attribution"], f"{pid}/{cname}", strict=True)
@@ -489,8 +490,7 @@ def _review_closer(
             "outcome": info["outcome"],
             "effective_speedup": ev["effective_speedup"],
             "pooled_speedup": ev["metric"],
-            "target": rec.opt.target,
-            "progress": ev["progress"],
+            "doublings": ev["doublings"],
         }
         if ev.get("timing_groups"):
             srec["group_speedups"] = {g: v["speedup"] for g, v in ev["timing_groups"].items()}

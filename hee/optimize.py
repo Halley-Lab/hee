@@ -3,8 +3,8 @@
 Inside `problems/<name>/`:
 * `task.py` defines the benchmark specification supplied by the proposer:
   * `MODE = "speedup" | "minimize" | "maximize"`
-  * `TARGET = <float>` (for `"speedup"`: minimum median speedup ratio >= 1.5 over `baseline.py` on the same machine;
-    for `"minimize"` / `"maximize"`: objective threshold that `baseline.py` does not yet reach)
+  * `TARGET = <float>` (required for `"minimize"` / `"maximize"`: objective threshold that `baseline.py` does not yet
+    reach; omitted on new `"speedup"` benchmarks, which are open-ended King-of-the-Hill tasks scored by `log2` doublings)
   * Optional CPU speedup: `TIMING_GROUPS = ("group-a", "group-b")` and `generate_group(seed, group, index)`
   * `generate(seed: int)` -> one deterministic test instance
   * `verify(inp, out, ref_out) -> bool` -> exact or numerical correctness check against `baseline.py`
@@ -115,22 +115,16 @@ def _make_opt_builtins() -> Dict[str, Any]:
     return out
 MAX_OPT_AST_NODES = 2500
 MIN_SPEEDUP_TARGET = 1.5
-MAX_NEW_SPEEDUP_TARGET = 3.0
-MIN_PARTIAL_SPEEDUP = 1.5
-MIN_RECORD_IMPROVEMENT = 1.25
+MIN_SPEEDUP_STEP = 1.5
 MIN_BASELINE_BATCH_S = 0.008
 MIN_NEW_SPEEDUP_BASELINE_S = 0.25
 
 
-def speedup_progress(effective_speedup: float, target: float) -> float:
-    """Logarithmic progress share in `[0.0, 1.0]`: `1.0` at `>= target`, else `ln(S_eff) / ln(target)`."""
-    if target <= 1.0:
-        return 1.0 if effective_speedup >= target else 0.0
-    if effective_speedup >= target:
-        return 1.0
+def speedup_doublings(effective_speedup: float) -> float:
+    """Base-2 doublings `max(0.0, log2(S_eff))` over the `1.0x` reference baseline."""
     if effective_speedup <= 1.0:
         return 0.0
-    return round(min(0.9999, max(0.0, math.log(effective_speedup) / math.log(target))), 4)
+    return round(math.log2(effective_speedup), 4)
 
 SINGLE_THREAD_ENV = {
     "OMP_NUM_THREADS": "1",
@@ -151,12 +145,13 @@ class OptimizeSpec:
     formalizer: str
     agent: str
     mode: str
-    target: float
+    target: Optional[float]
     cases: int
     rounds: int
     time_limit_s: float
     runtime: str
     historical: bool
+    has_target: bool = False
     timing_groups: Tuple[str, ...] = ()
     harness: str = ""
     model: str = ""
@@ -318,12 +313,17 @@ def load_optimize_spec(
     base_tree = lint_optimize_ast(base_src, f"{problem_id}/{BASELINE_FILE}", ("solve",))
     base_consts = _const_map(base_tree)
 
-    raw_target = task_consts.get("TARGET")
-    if not isinstance(raw_target, (int, float)) or isinstance(raw_target, bool) or not math.isfinite(float(raw_target)):
-        raise ValueError(f"{problem_id}/{TASK_FILE}: `TARGET` must be a finite number.")
-    target = float(raw_target)
-    if mode == "speedup" and target < MIN_SPEEDUP_TARGET:
-        raise ValueError(f"{problem_id}/{TASK_FILE}: speedup `TARGET` must be >= {MIN_SPEEDUP_TARGET}, got {target:g}.")
+    has_target = any(assigned_name(n) == "TARGET" for n in task_tree.body)
+    target: Optional[float] = None
+    if mode == "speedup" and not has_target:
+        target = None
+    else:
+        raw_target = task_consts.get("TARGET")
+        if not isinstance(raw_target, (int, float)) or isinstance(raw_target, bool) or not math.isfinite(float(raw_target)):
+            raise ValueError(f"{problem_id}/{TASK_FILE}: `TARGET` must be a finite number.")
+        target = float(raw_target)
+        if mode == "speedup" and target < MIN_SPEEDUP_TARGET:
+            raise ValueError(f"{problem_id}/{TASK_FILE}: speedup `TARGET` must be >= {MIN_SPEEDUP_TARGET}, got {target:g}.")
 
     cases = int(task_consts.get("CASES", 6))
     if not (3 <= cases <= 50):
@@ -362,6 +362,7 @@ def load_optimize_spec(
         time_limit_s=time_limit_s,
         runtime=runtime_norm,
         historical=historical,
+        has_target=has_target,
         timing_groups=timing_groups,
         harness=harness,
         model=model,
@@ -425,7 +426,8 @@ def _worker_run(payload: Dict[str, Any]) -> Dict[str, Any]:
     action = payload["action"]
     pid = payload["problem_id"]
     mode = payload["mode"]
-    target = float(payload["target"])
+    raw_target = payload.get("target")
+    target: Optional[float] = float(raw_target) if raw_target is not None else None
     cases = int(payload["cases"])
     rounds = int(payload["rounds"])
     time_limit_s = float(payload["time_limit_s"])
@@ -490,7 +492,7 @@ def _worker_run(payload: Dict[str, Any]) -> Dict[str, Any]:
                 "baseline_ms": round(batch_s * 1000.0, 2),
             }
 
-        assert score_fn is not None
+        assert score_fn is not None and target is not None
         vals = [float(score_fn(copy.deepcopy(inputs[cases + i]), copy.deepcopy(ref_outputs[cases + i]))) for i in range(cases)]
         if not all(math.isfinite(v) for v in vals):
             raise ValueError("task.score returned a non-finite value on baseline output.")
@@ -556,7 +558,7 @@ def _worker_run(payload: Dict[str, Any]) -> Dict[str, Any]:
         sol_outputs.append(out)
 
     if mode in ("minimize", "maximize"):
-        assert score_fn is not None
+        assert score_fn is not None and target is not None
         base_vals = [float(score_fn(copy.deepcopy(inputs[cases + i]), copy.deepcopy(ref_outputs[cases + i]))) for i in range(cases)]
         try:
             sol_vals = [float(score_fn(copy.deepcopy(inputs[cases + i]), copy.deepcopy(sol_outputs[cases + i]))) for i in range(cases)]
@@ -591,9 +593,7 @@ def _worker_run(payload: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     # Interleaved speedup measurement on holdout cases (fresh module namespace per round blocks cross-round caching).
-    allow_partial = bool(payload.get("allow_partial", True))
-    min_partial = float(payload.get("min_partial_speedup", MIN_PARTIAL_SPEEDUP))
-    min_improve = float(payload.get("min_record_improvement", MIN_RECORD_IMPROVEMENT))
+    min_step = float(payload.get("speedup_step_ratio", MIN_SPEEDUP_STEP))
     incumbent_src = payload.get("incumbent_src")
     inc_code = (
         compile(ast.parse(incumbent_src, filename=f"{pid}/incumbent.py"), f"{pid}/incumbent.py", "exec")
@@ -721,95 +721,79 @@ def _worker_run(payload: Dict[str, Any]) -> Dict[str, Any]:
     med_speedup = statistics.median(ratios)
     med_base = statistics.median(base_times_ms)
     med_sol = statistics.median(sol_times_ms)
-    summary: Dict[str, Dict[str, Any]] = {}
     group_medians: Dict[str, float] = {}
     inc_group_medians: Dict[str, float] = {}
     for group, samples in group_samples.items():
-        median = statistics.median(tb / ts for tb, ts in samples)
-        group_medians[group] = median
+        group_medians[group] = statistics.median(tb / ts for tb, ts in samples)
+        if inc_code is not None:
+            inc_group_medians[group] = statistics.median(tb / ti for tb, ti in inc_group_samples[group])
+
+    if inc_code is not None:
+        inc_med = statistics.median(inc_ratios)
+        inc_eff_raw = min([inc_med, *inc_group_medians.values()])
+        req_speedup = max(min_step, inc_eff_raw * min_step)
+    else:
+        inc_eff_raw = 0.0
+        req_speedup = min_step
+
+    summary: Dict[str, Dict[str, Any]] = {}
+    for group, samples in group_samples.items():
+        median = group_medians[group]
         g_entry: Dict[str, Any] = {
             "cases": len(group_positions[group]),
             "speedup": round(median, 3),
             "baseline_ms": round(statistics.median(tb for tb, _ in samples) / 1e6, 3),
             "solution_ms": round(statistics.median(ts for _, ts in samples) / 1e6, 3),
-            "passed": median >= target,
-            "partial_passed": median >= min_partial,
+            "passed": median >= req_speedup,
         }
         if inc_code is not None:
-            ig_med = statistics.median(tb / ti for tb, ti in inc_group_samples[group])
-            inc_group_medians[group] = ig_med
-            g_entry["incumbent_speedup"] = round(ig_med, 3)
+            g_entry["incumbent_speedup"] = round(inc_group_medians[group], 3)
         summary[group] = g_entry
 
     eff_raw = min([med_speedup, *group_medians.values()])
-    full_passed = med_speedup >= target and all(m >= target for m in group_medians.values())
     eff_speedup = round(eff_raw, 3)
-    if not full_passed and eff_speedup >= target:
-        eff_speedup = round(target - 0.001, 3)
-    progress = 1.0 if full_passed else speedup_progress(eff_raw, target)
+    doublings = speedup_doublings(eff_raw)
+    passed = eff_raw >= req_speedup
 
     inc_extra: Dict[str, Any] = {}
     if inc_code is not None:
-        inc_med = statistics.median(inc_ratios)
-        inc_eff_raw = min([inc_med, *inc_group_medians.values()])
         gain_raw = eff_raw / max(inc_eff_raw, 1e-9)
-        partial_ok = allow_partial and (eff_raw >= min_partial) and (gain_raw >= min_improve)
-        passed = (full_passed and gain_raw > 1.0) or partial_ok
+        delta_doublings = round(max(0.0, math.log2(gain_raw)), 4) if gain_raw > 1.0 else 0.0
         inc_extra = {
             "incumbent_speedup": round(inc_eff_raw, 3),
             "incumbent_ms": round(statistics.median(inc_times_ms), 2),
             "improvement_over_incumbent": round(gain_raw, 3),
+            "delta_doublings": delta_doublings,
         }
     else:
-        inc_eff_raw = 0.0
         gain_raw = 0.0
-        partial_ok = allow_partial and (eff_raw >= min_partial)
-        passed = full_passed or partial_ok
 
-    outcome = "solved" if (passed and full_passed) else ("partial" if passed else "solved")
-    if passed and full_passed:
-        inc_note = f", {gain_raw:.2f}x over incumbent {inc_eff_raw:.2f}x" if inc_code is not None else ""
-        detail = f"median speedup {med_speedup:.2f}x ({med_base:.1f} ms -> {med_sol:.1f} ms; target >= {target:g}x{inc_note})"
-    elif passed:
+    if passed:
         eff_note = f"effective {eff_speedup:.2f}x, pooled {med_speedup:.2f}x" if summary else f"median {med_speedup:.2f}x"
         inc_note = f"; {gain_raw:.2f}x over incumbent {inc_eff_raw:.2f}x" if inc_code is not None else ""
-        detail = (
-            f"partial speedup ({eff_note}; {progress * 100:.1f}% of {target:g}x target; "
-            f"{med_base:.1f} ms -> {med_sol:.1f} ms{inc_note})"
-        )
+        detail = f"speedup {eff_note} ({doublings:.2f} doublings; {med_base:.1f} ms -> {med_sol:.1f} ms{inc_note})"
     elif inc_code is not None:
         detail = (
             f"median speedup {med_speedup:.2f}x (effective {eff_speedup:.2f}x, {gain_raw:.2f}x vs incumbent "
-            f"{inc_eff_raw:.2f}x; need >= {min_improve:g}x over incumbent and >= {min_partial:g}x overall, "
-            f"or >= {target:g}x target)"
-        )
-    elif allow_partial:
-        detail = (
-            f"median speedup {med_speedup:.2f}x ({med_base:.1f} ms -> {med_sol:.1f} ms; "
-            f"need >= {min_partial:g}x for partial credit or >= {target:g}x to close)"
+            f"{inc_eff_raw:.2f}x; need >= {min_step:g}x over incumbent, >= {req_speedup:.2f}x)"
         )
     else:
-        detail = f"median speedup {med_speedup:.2f}x ({med_base:.1f} ms -> {med_sol:.1f} ms; need >= {target:g}x)"
+        detail = f"median speedup {med_speedup:.2f}x ({med_base:.1f} ms -> {med_sol:.1f} ms; need >= {min_step:g}x)"
 
     if summary:
-        def _glabel(v: Dict[str, Any]) -> str:
-            if v["passed"]:
-                return "pass"
-            if allow_partial and v["partial_passed"]:
-                return "partial"
-            return "fail"
-
-        detail += "; groups: " + ", ".join(f"{g}={v['speedup']:.3f}x ({_glabel(v)})" for g, v in summary.items())
+        detail += "; groups: " + ", ".join(
+            f"{g}={v['speedup']:.3f}x ({'pass' if v['passed'] else 'fail'})" for g, v in summary.items()
+        )
 
     return {
         "is_valid_solution": passed,
-        "closes_problem": bool(passed and full_passed),
-        "outcome": outcome,
+        "closes_problem": False,
+        "outcome": "record",
         "closes_as": "solution",
         "mode": "speedup",
         "metric": round(med_speedup, 3),
         "effective_speedup": eff_speedup,
-        "progress": progress,
+        "doublings": doublings,
         "baseline_metric": 1.0,
         "target": target,
         "baseline_ms": round(med_base, 2),
@@ -860,11 +844,11 @@ def validate_optimize_problem(
     base_src = spec.baseline_path.read_text(encoding="utf-8")
     if "TODO" in task_src or "TODO" in base_src:
         raise ValueError(f"{problem_id}: remove TODOs from {TASK_FILE} and {BASELINE_FILE}.")
-    if strict_speedup and spec.mode == "speedup" and not spec.historical and spec.target > MAX_NEW_SPEEDUP_TARGET:
+    if strict_speedup and spec.mode == "speedup" and not spec.historical and spec.has_target:
         raise ValueError(
-            f"{problem_id}/{TASK_FILE}: new speedup `TARGET` must be between {MIN_SPEEDUP_TARGET:g} and "
-            f"{MAX_NEW_SPEEDUP_TARGET:g} (got {spec.target:g}); prefer deterministic cost `MODE = \"minimize\"` "
-            "when possible, or discover larger speedups across `-v2` relays."
+            f"{problem_id}/{TASK_FILE}: new speedup tasks do not declare `TARGET` (open-ended King-of-the-Hill "
+            f"benchmarks scored by log2 doublings from >= {MIN_SPEEDUP_STEP:g}x); remove `TARGET` from {TASK_FILE}, "
+            'or use deterministic `MODE = "minimize"`.'
         )
 
     if spec.runtime == "gpu":
@@ -950,10 +934,8 @@ def evaluate_optimize_solution(
     sol_source: str,
     label: str = "solution.py",
     *,
-    allow_partial: bool = True,
     incumbent_source: Optional[str] = None,
-    min_partial_speedup: float = MIN_PARTIAL_SPEEDUP,
-    min_record_improvement: float = MIN_RECORD_IMPROVEMENT,
+    speedup_step_ratio: float = MIN_SPEEDUP_STEP,
 ) -> Dict[str, Any]:
     lint_optimize_ast(sol_source, label, ("solve",))
     if incumbent_source is not None:
@@ -982,9 +964,7 @@ def evaluate_optimize_solution(
         "task_src": spec.task_path.read_text(encoding="utf-8"),
         "base_src": spec.baseline_path.read_text(encoding="utf-8"),
         "sol_src": sol_source,
-        "allow_partial": allow_partial,
-        "min_partial_speedup": min_partial_speedup,
-        "min_record_improvement": min_record_improvement,
+        "speedup_step_ratio": speedup_step_ratio,
     }
     if incumbent_source is not None:
         payload["incumbent_src"] = incumbent_source
@@ -1005,10 +985,8 @@ def read_optimize_closer(
     path: Path,
     run_bench: bool = True,
     *,
-    allow_partial: bool = True,
     incumbent_source: Optional[str] = None,
-    min_partial_speedup: float = MIN_PARTIAL_SPEEDUP,
-    min_record_improvement: float = MIN_RECORD_IMPROVEMENT,
+    speedup_step_ratio: float = MIN_SPEEDUP_STEP,
 ) -> Dict[str, Any]:
     src = path.read_text(encoding="utf-8")
     meta = parse_solution_meta(src, f"{spec.problem_id}/{path.name}", spec.historical)
@@ -1018,14 +996,13 @@ def read_optimize_closer(
             spec,
             src,
             f"{spec.problem_id}/{path.name}",
-            allow_partial=allow_partial,
             incumbent_source=incumbent_source,
-            min_partial_speedup=min_partial_speedup,
-            min_record_improvement=min_record_improvement,
+            speedup_step_ratio=speedup_step_ratio,
         )
         if not eval_res.get("is_valid_solution"):
             raise ValueError(f"{spec.problem_id}/{path.name}: solution did not pass verifier ({eval_res.get('detail', 'failed')}).")
-    outcome = eval_res.get("outcome", "solved") if eval_res else "solved"
+    default_outcome = "record" if spec.mode == "speedup" else "solved"
+    outcome = eval_res.get("outcome", default_outcome) if eval_res else default_outcome
     return {
         "outcome": outcome,
         "machine": True,
