@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+from math import log2
 from pathlib import Path
 import re
 import shutil
@@ -70,6 +71,7 @@ from hee.registry import (
 CLOSED = ("proved", "disproved", "solved")
 STAGES = ("candidate", "benchmark", "dataset", "shelved")
 BOT = "@hee-challenger"
+SPEEDUP_CANDIDATE_CEILING = 10.0
 
 
 def attr_pairs(attr: Optional[Attribution]) -> List[Tuple[str, str]]:
@@ -776,9 +778,9 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 elif shv:
                     item.update(stage="shelved", reviewer=shv.get("reviewer", ""), shelved_on=shv.get("date", ""),
                                 shelve_note=shv.get("note", "") or shv.get("reason", ""))
-                else:
+                elif not is_speedup or (not closed and raw_speedup_doublings < log2(SPEEDUP_CANDIDATE_CEILING)):
                     item["stage"] = "candidate"
-            elif not closed:
+            elif not closed and (not is_speedup or raw_speedup_doublings < log2(SPEEDUP_CANDIDATE_CEILING)):
                 item["candidate_at"] = format_iso(opened + timedelta(hours=bench_hours))
 
         item.update(
