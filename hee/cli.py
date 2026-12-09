@@ -12,7 +12,7 @@ import sys
 from typing import Any, Dict, List, Optional
 
 from hee import PROJECT_TITLE
-from hee.arena import export_benchmark_release, load_arena_snapshot, parse_steps
+from hee.arena import export_benchmark_release, load_arena_snapshot, parse_steps, problem_speedup_state
 from hee.config import is_maintainer, load_config
 from hee.formats import (
     ALLOWED_PROBLEM_FILES,
@@ -171,6 +171,9 @@ def _pts(item: Dict[str, Any]) -> str:
         return "-"
     if item["tag"] == "classic":
         return f"L{item['level']} {item['level_points']:g} pts"
+    if item["status"] == "open" and item.get("speedup_progress"):
+        rem_pct = round((1.0 - float(item["speedup_progress"])) * 100)
+        return f"{item.get('remaining_points', item['points']):g} pts ({rem_pct}%)"
     if float(item.get("survival_points", item["points"])) < float(item["points"]):
         return f"base {item['points']:g} pts"
     tier = f"T{item['tier']} " if item.get("tier") else ""
@@ -198,7 +201,15 @@ def cmd_ls(args: argparse.Namespace) -> int:
         rows = [r for r in rows if r["tag"] == args.tag]
     if args.domain:
         rows = [r for r in rows if r["domain"] == args.domain]
-    rows = sorted(rows, key=lambda r: (r["status"] == "draft", r["tag"] != "original", -float(r["points"]), r["id"]))
+    rows = sorted(
+        rows,
+        key=lambda r: (
+            r["status"] == "draft",
+            r["tag"] != "original",
+            -float(r.get("remaining_points", r["points"]) if r["status"] == "open" else r["points"]),
+            r["id"],
+        ),
+    )
 
     print(f"HEE - {label} problems ({len(rows)})")
     if not rows:
@@ -398,7 +409,25 @@ def cmd_check(args: argparse.Namespace) -> int:
                 return 1
             print(f"PASS: valid {res['closes_as']} of {rec.id}.")
             return 0
-        info = read_closer(rec, cand, run_lean=args.lean)
+        cfg = load_config(root)
+        inc_src: Optional[str] = None
+        disk_sol = pdir / SOLUTION_FILE
+        if (
+            rec.opt is not None
+            and rec.opt.mode == "speedup"
+            and disk_sol.is_file()
+            and cand.resolve() != disk_sol.resolve()
+            and not problem_speedup_state(root, rec)["closed"]
+        ):
+            inc_src = disk_sol.read_text(encoding="utf-8")
+        info = read_closer(
+            rec,
+            cand,
+            run_lean=args.lean,
+            incumbent_source=inc_src,
+            min_partial_speedup=float(cfg.get("min_partial_speedup", 1.5)),
+            min_record_improvement=float(cfg.get("min_record_improvement", 1.25)),
+        )
         extra = f" ({info['eval']['detail']})" if info.get("eval", {}).get("detail") else ""
         print(f"PASS: well-formed {info['kind']} by {info['solver']}{extra}" + (" (compiled with Lean)" if args.lean else ""))
         return 0
@@ -658,6 +687,38 @@ def cmd_shelve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_record_speedup(args: argparse.Namespace) -> int:
+    from datetime import datetime, timezone
+
+    root = _find_repo_root()
+    pdir = _resolve_dir(root, args.problem_id)
+    rec = load_record(pdir)
+    if rec.opt is None or rec.opt.mode != "speedup":
+        raise SystemExit(f"hee: {rec.id} is not a speedup problem.")
+    if not is_maintainer(load_config(root), args.reviewer):
+        raise SystemExit(f"hee: {args.reviewer} is not listed in hee.json maintainers.")
+    if args.speedup <= 1.0:
+        raise SystemExit("hee: --speedup must be > 1.0.")
+    path = root / "maintainers" / "speedups.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"records": []}
+    row: Dict[str, Any] = {
+        "id": rec.id,
+        "effective_speedup": round(float(args.speedup), 3),
+        "pooled_speedup": round(float(args.pooled_speedup or args.speedup), 3),
+        "reviewer": args.reviewer,
+        "date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    if args.sha:
+        row["sha"] = args.sha.strip()
+    if args.note:
+        row["note"] = args.note
+    data.setdefault("records", []).append(row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Recorded {row['effective_speedup']:g}x speedup for {rec.id} in {path.relative_to(root)}. Commit and push it to apply.")
+    return 0
+
+
 def cmd_migrate_attribution(args: argparse.Namespace) -> int:
     from hee.migrate import format_report, migrate_repo
 
@@ -810,6 +871,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--reporter", default="", help="Who reported it (credited in the ruling)")
     p.add_argument("--ref", default="", help="Issue or PR, e.g. #12")
     p.set_defaults(func=cmd_void)
+
+    p = sub.add_parser("record-speedup", help="Maintainers: record an official speedup measurement in maintainers/speedups.json")
+    p.add_argument("problem_id")
+    p.add_argument("--speedup", type=float, required=True, help="Effective (bottleneck) speedup ratio > 1.0")
+    p.add_argument("--pooled-speedup", type=float, default=0.0, help="Pooled median speedup ratio (defaults to --speedup)")
+    p.add_argument("--sha", default="", help="Commit SHA touching problems/<id>/solution.py (optional)")
+    p.add_argument("--reviewer", required=True, help="Your maintainer handle")
+    p.add_argument("--note", default="", help="Runner or verification note")
+    p.set_defaults(func=cmd_record_speedup)
 
     p = sub.add_parser("migrate-attribution", help="Migrate legacy `agent` fields to separate `harness` and `model` fields")
     p.add_argument("--write", action="store_true", help="Write changes to disk (default: dry-run)")

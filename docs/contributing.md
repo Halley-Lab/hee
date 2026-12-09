@@ -233,7 +233,7 @@ request:
 | `problem.lean` | `proof.lean` (`theorem HEE.my_conjecture.proof : HEE.my_conjecture`) | `disproof.lean` (`theorem HEE.my_conjecture.disproof : ¬ HEE.my_conjecture`) |
 | `problem.py` (`CLAIM = "forall"`, default) | `proof.lean`, after a Lean restatement is added | `counterexample.json` (`domain(x)` True and `check(x)` False) |
 | `problem.py` (`CLAIM = "exists"`) | `witness.json` (`domain(x)` True and `check(x)` True) | `disproof.lean`, after a Lean restatement is added |
-| `task.py` + `baseline.py` | `solution.py` (`solved`: passes `verify` and meets `TARGET`) | — |
+| `task.py` + `baseline.py` | `solution.py` (`solved` when meeting `TARGET`; on `MODE = "speedup"`, `>= 1.5x` earns partial logarithmic credit and stays open for `>= 1.25x` record updates until `TARGET`) | — |
 
 A Lean restatement is a `problem.lean` added to a Python problem's folder that states the same claim as
 `def HEE.<name> : Prop`. A maintainer checks that it is faithful before it merges.
@@ -281,7 +281,7 @@ hee check e-plus-pi-irrational proof.lean --lean    # verify a Lean proof locall
 
 ## House rules
 
-- **Immutability.** Merged files under `problems/` never change. To fix a flawed statement, submit `my-conjecture-v2`.
+- **Immutability.** Merged problem statements and closed answers under `problems/` never change (the sole exception is updating `problems/<name>/solution.py` on an open `MODE = "speedup"` problem with `< 100%` progress when beating the incumbent by `>= 1.25x` or reaching `TARGET`). To fix a flawed statement, submit `my-conjecture-v2`.
 - **Attribution.** Use the submitting GitHub account for the human operator. Record the model settings for each role as described in [Model run disclosure](#model-run-disclosure).
 - **No self-closing.** Closing a problem that you proposed or formalized is allowed as a retraction, but awards `0`
   points to everyone.

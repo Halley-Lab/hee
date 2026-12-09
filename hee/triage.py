@@ -19,6 +19,7 @@ import ast
 import base64
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -27,7 +28,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Set, Tuple
 
-from hee.arena import parse_steps, score_hours
+from hee.arena import parse_steps, problem_speedup_state, score_hours
 from hee.config import is_maintainer, load_config, load_decisions
 from hee.formats import (
     ALL_FORMAL_FILES,
@@ -41,8 +42,8 @@ from hee.formats import (
     load_record,
     read_closer,
 )
-from hee.history import added_commits
-from hee.optimize import _const_map, parse_solution_meta
+from hee.history import SPEEDUP_TRAILER_PREFIX, added_commits
+from hee.optimize import _const_map, parse_solution_meta, speedup_progress
 from hee.registry import check_attribution
 from hee.sandbox import ID_RE, parse_front_matter
 
@@ -156,18 +157,30 @@ def verify_machine_closing(repo_root: Path, pid: str, cname: str, text: str, aut
     return True, f"{pid}/{cname}: verified {info['outcome']} by {info['solver']}."
 
 
-def verify_optimize_closing_static(repo_root: Path, pid: str, cname: str, text: str, author: str) -> Tuple[bool, str]:
+def verify_optimize_closing_static(
+    repo_root: Path, pid: str, cname: str, text: str, author: str, status: str = "added"
+) -> Tuple[bool, str]:
     """Pure AST/metadata checks on `solution.py` without executing untrusted PR code (`Referee` benchmarks it)."""
     pdir = repo_root / "problems" / pid
     if not pdir.is_dir():
         return False, f"{pid} is not a problem on main."
     rec = load_record(pdir)
-    if rec.fmt != "optimize":
+    if rec.fmt != "optimize" or rec.opt is None:
         return False, f"{pid} is not an optimization problem."
-    if rec.closing_files():
-        return False, f"{pid} is already closed."
     if rec.runtime == "gpu":
         return False, f"{pid} uses `runtime: gpu` and requires maintainer verification."
+    if rec.opt.mode == "speedup":
+        sp = problem_speedup_state(repo_root, rec, rev="HEAD")
+        if sp["closed"] or sp["self_closed"]:
+            return False, f"{pid} is already closed."
+        has_existing = bool(rec.closing_files())
+        if has_existing and status != "modified":
+            return False, f"{pid}/{cname}: expected modified status on existing partial solution, got {status}."
+        if not has_existing and status != "added":
+            return False, f"{pid}/{cname}: expected added status, got {status}."
+    else:
+        if rec.closing_files() or status != "added":
+            return False, f"{pid} is already closed."
     try:
         meta = parse_solution_meta(text, f"{pid}/{cname}", rec.historical)
         if not rec.historical:
@@ -199,7 +212,10 @@ def _classify_pr_files(
             eligible = False
             continue
         parts = Path(path).parts
-        if status != "added" or len(parts) != 3 or not ID_RE.match(parts[1]) or parts[2] not in ALLOWED_PROBLEM_FILES:
+        allowed_mod = (
+            status == "modified" and len(parts) == 3 and bool(ID_RE.match(parts[1])) and parts[2] == SOLUTION_FILE
+        )
+        if (status != "added" and not allowed_mod) or len(parts) != 3 or not ID_RE.match(parts[1]) or parts[2] not in ALLOWED_PROBLEM_FILES:
             labels.add("needs-review")
             eligible = False
             continue
@@ -259,10 +275,23 @@ def _classify_pr_files(
                     labels.add("gpu")
                     labels.add("needs-review")
                     eligible = False
-                elif eligible and author:
-                    ok, _ = verify_optimize_closing_static(repo_root, pid, fname, _fetch(repo, path, sha), author)
-                    if not ok:
-                        eligible = False
+                else:
+                    if status == "modified":
+                        mrec_full = load_record(main_dir)
+                        if (
+                            mrec_full.opt is None
+                            or mrec_full.opt.mode != "speedup"
+                            or problem_speedup_state(repo_root, mrec_full, rev="HEAD")["closed"]
+                        ):
+                            labels.add("needs-review")
+                            eligible = False
+                    if eligible and author:
+                        ok, _ = verify_optimize_closing_static(
+                            repo_root, pid, fname, _fetch(repo, path, sha), author, status=status
+                        )
+                        if not ok:
+                            labels.add("needs-review")
+                            eligible = False
             elif fname.endswith(".json") and eligible and author:
                 ok, _ = verify_json_closing_static(repo_root, pid, fname, _fetch(repo, path, sha), author)
                 if not ok:
@@ -377,10 +406,105 @@ def _approved_for_manual(
     return _manual_approval_status(pr, reviews, maintainers, required_approvals=required_approvals)[0]
 
 
+def _load_verified_speedup_records(
+    repo_root: Path, repo: str, sha: str, files: List[Dict[str, Any]]
+) -> Tuple[bool, List[Dict[str, Any]], str]:
+    """Read and validate Referee's `referee-verdict.json` artifact when merging a `speedup` `solution.py` PR."""
+    speedup_pids: List[str] = []
+    for f in files:
+        parts = Path(f["filename"]).parts
+        if len(parts) == 3 and parts[0] == "problems" and ID_RE.match(parts[1]) and parts[2] == SOLUTION_FILE:
+            pdir = repo_root / "problems" / parts[1]
+            if pdir.is_dir():
+                rec = load_record(pdir)
+                if rec.opt is not None and rec.opt.mode == "speedup":
+                    speedup_pids.append(parts[1])
+    if not speedup_pids:
+        return True, [], ""
+
+    try:
+        runs_resp = gh_json(f"repos/{repo}/actions/workflows/referee.yml/runs?head_sha={sha}&status=completed&per_page=20")
+        succ = [
+            r for r in runs_resp.get("workflow_runs", [])
+            if r.get("head_sha") == sha and r.get("conclusion") == "success"
+        ]
+        if not succ:
+            return False, [], "Waiting for Referee verdict artifact on head SHA"
+        run_id = sorted(succ, key=lambda r: int(r.get("id", 0)))[-1]["id"]
+        with tempfile.TemporaryDirectory() as tmp:
+            gh("run", "download", str(run_id), "--repo", repo, "-n", "referee-verdict", "-D", tmp)
+            vpath = Path(tmp) / "referee-verdict.json"
+            if not vpath.is_file():
+                found = list(Path(tmp).rglob("referee-verdict.json"))
+                if not found:
+                    return False, [], "Missing referee-verdict.json in Referee workflow artifact"
+                vpath = found[0]
+            verdict = json.loads(vpath.read_text(encoding="utf-8"))
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
+        return False, [], f"Could not load Referee verdict artifact: {exc}"
+
+    if verdict.get("head_sha") != sha or verdict.get("errors"):
+        return False, [], "Referee verdict SHA mismatch or errors present"
+
+    by_id = {
+        str(r["id"]): r
+        for r in (verdict.get("speedup_records") or [])
+        if isinstance(r, dict) and isinstance(r.get("id"), str)
+    }
+    cfg = load_config(repo_root)
+    min_part = float(cfg.get("min_partial_speedup", 1.5))
+    validated: List[Dict[str, Any]] = []
+    for pid in speedup_pids:
+        raw = by_id.get(pid)
+        if not raw:
+            return False, [], f"Referee verdict missing speedup record for {pid}"
+        rec = load_record(repo_root / "problems" / pid)
+        assert rec.opt is not None
+        cur = problem_speedup_state(repo_root, rec, rev="HEAD")
+        if cur["closed"]:
+            return False, [], f"{pid} is already closed on main"
+        try:
+            eff = float(raw["effective_speedup"])
+            pooled = float(raw.get("pooled_speedup", eff))
+        except (KeyError, TypeError, ValueError):
+            return False, [], f"Invalid speedup numbers in Referee verdict for {pid}"
+        if not (math.isfinite(eff) and math.isfinite(pooled) and eff >= min_part):
+            return False, [], f"Speedup {eff}x below minimum {min_part:g}x for {pid}"
+        target = float(rec.opt.target)
+        prog = 1.0 if eff >= target else speedup_progress(eff, target)
+        if prog <= float(cur["progress"]) + 1e-6:
+            return False, [], f"Speedup progress {prog} does not exceed {cur['progress']} on {pid}"
+        clean_rec: Dict[str, Any] = {
+            "id": pid,
+            "outcome": "solved" if prog >= 1.0 else "partial",
+            "effective_speedup": round(eff, 3),
+            "pooled_speedup": round(pooled, 3),
+            "target": target,
+            "progress": prog,
+        }
+        if isinstance(raw.get("group_speedups"), dict) and raw["group_speedups"]:
+            clean_rec["group_speedups"] = {
+                str(k): round(float(v), 3) for k, v in raw["group_speedups"].items()
+            }
+        validated.append(clean_rec)
+    return True, validated, ""
+
+
 def _merge_with_retry(
-    repo: str, number: int, sha: str, delays: Tuple[float, ...] = (2.0, 4.0, 8.0)
+    repo: str,
+    number: int,
+    sha: str,
+    delays: Tuple[float, ...] = (2.0, 4.0, 8.0),
+    *,
+    subject: str = "",
+    body: str = "",
 ) -> bool:
     """Squash-merge an admitted PR, retrying briefly while GitHub indexes the status check."""
+    extra_args: List[str] = []
+    if subject:
+        extra_args.extend(["--subject", subject])
+    if body:
+        extra_args.extend(["--body", body])
     for attempt in range(len(delays) + 1):
         try:
             gh(
@@ -389,6 +513,7 @@ def _merge_with_retry(
                 "--squash",
                 "--delete-branch=false",
                 "--match-head-commit", sha,
+                *extra_args,
             )
             return True
         except subprocess.CalledProcessError as exc:
@@ -435,9 +560,15 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
         )
 
     checks_ok = _checks_passed(repo, sha, needs_lean) if complete else False
+    speedup_ok = True
+    speedup_records: List[Dict[str, Any]] = []
+    speedup_err = ""
+    if eligible and checks_ok and complete:
+        speedup_ok, speedup_records, speedup_err = _load_verified_speedup_records(repo_root, repo, sha, files)
+
     if publish_gate:
-        admitted = eligible and checks_ok
-        reason = "Machine checks passed" if admitted else "Waiting for machine checks"
+        admitted = eligible and checks_ok and speedup_ok
+        reason = "Machine checks passed" if admitted else (speedup_err or "Waiting for machine checks")
         if not complete:
             reason = "Incomplete GitHub file list"
         elif not eligible and checks_ok:
@@ -448,13 +579,29 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
                 pr, reviews, maintainers, required_approvals=required_approvals
             )
         gh("api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", "context=HEE admission",
-           "-f", "state=" + ("success" if admitted else "pending"), "-f", f"description={reason}")
-    if eligible and checks_ok and not ai_review:
-        if not _merge_with_retry(repo, number, sha):
+           "-f", "state=" + ("success" if admitted else "pending"), "-f", f"description={reason[:140]}")
+    if eligible and checks_ok and speedup_ok and not ai_review:
+        merge_subject = ""
+        merge_body = ""
+        if speedup_records:
+            clean_title = (pr.get("title") or f"PR #{number}").replace(SPEEDUP_TRAILER_PREFIX, "").strip()
+            merge_subject = f"{clean_title} (#{number})"
+            merge_body = "\n".join(
+                f"{SPEEDUP_TRAILER_PREFIX} {json.dumps(r, separators=(',', ':'))}" for r in speedup_records
+            )
+            result["speedup_records"] = speedup_records
+        if not _merge_with_retry(repo, number, sha, subject=merge_subject, body=merge_body):
             result["skipped"] = "pull request changed during merge"
             return result
         result["merged"] = True
-        gh("pr", "comment", str(number), "--repo", repo, "--body", MARKER + "\n✅ Passed automated checks and merged.")
+        note = ""
+        if speedup_records:
+            parts = [
+                f"`{r['id']}`: **{r['effective_speedup']:g}×** ({r['progress'] * 100:.1f}% of {r['target']:g}× target)"
+                for r in speedup_records
+            ]
+            note = " (" + ", ".join(parts) + ")"
+        gh("pr", "comment", str(number), "--repo", repo, "--body", MARKER + f"\n✅ Passed automated checks and merged{note}.")
         return result
 
     if ai_review and complete:

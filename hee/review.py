@@ -23,10 +23,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from hee import lean
-from hee.arena import load_arena_snapshot, recent_proposals
+from hee.arena import load_arena_snapshot, problem_speedup_state, recent_proposals
 from hee.config import is_maintainer, load_config
 from hee.formats import (
     ALL_FORMAL_FILES,
@@ -43,10 +43,11 @@ from hee.formats import (
     read_closer,
     validate_record,
 )
+from hee.history import git_file_at
 from hee.registry import check_attribution
 from hee.sandbox import ID_RE, search_solution
 
-NOUN = {"proved": "proof", "disproved": "disproof", "solved": "solution"}
+NOUN = {"proved": "proof", "disproved": "disproof", "solved": "solution", "partial": "partial speedup solution"}
 EXEC_NOTE = "a maintainer reads the Python code before merging, since trusted workflows run it once it is on main."
 SPEEDUP_NOTE = (
     "wall-clock speedup problems require 2 maintainer approvals verifying semantic attainability, clean vectorized "
@@ -89,12 +90,39 @@ def review_changes(
     return verdict["errors"], verdict["notes"]
 
 
+def _base_open_partial_speedup(
+    repo_root: Path, base: str, pid: str, base_files_for_pid: Set[str]
+) -> Optional[Dict[str, Any]]:
+    """If `pid` on `base` is an open partial `speedup` problem (`0 < progress < 1`), return its incumbent state."""
+    if not ({README_FILE, TASK_FILE, BASELINE_FILE, SOLUTION_FILE} <= base_files_for_pid):
+        return None
+    pdir = repo_root / "problems" / pid
+    try:
+        rec = load_record(pdir)
+    except Exception:  # noqa: BLE001
+        return None
+    if rec.fmt != "optimize" or rec.opt is None or rec.opt.mode != "speedup":
+        return None
+    sp = problem_speedup_state(repo_root, rec, rev=base)
+    if sp["closed"] or sp["self_closed"] or sp["progress"] >= 1.0:
+        return None
+    inc_src = git_file_at(repo_root, base, f"problems/{pid}/{SOLUTION_FILE}")
+    if not inc_src:
+        return None
+    return {
+        "progress": sp["progress"],
+        "best_speedup": sp["best_speedup"],
+        "incumbent_source": inc_src,
+    }
+
+
 def review_pull_request(
     repo_root: Path, base: str, baseline_steps: int = 5000, author: str = "", run_lean: bool = False,
     now: Any = None,
 ) -> Dict[str, Any]:
     cfg = load_config(repo_root)
     now = now or datetime.now(timezone.utc)
+    head_sha = (_git_lines(repo_root, "rev-parse", "HEAD") or [""])[0]
     privileged = bool(author) and (is_maintainer(cfg, author) or author in BOTS)
     changes = [ln.split("\t", 1) for ln in _git_lines(repo_root, "diff", "--name-status", "--no-renames", f"{base}...HEAD")]
 
@@ -109,6 +137,8 @@ def review_pull_request(
     notes: List[str] = []
     needs: Set[str] = set()
     by_folder: Dict[str, List[str]] = {}
+    open_partial_speedups: Dict[str, Dict[str, Any]] = {}
+    speedup_records: List[Dict[str, Any]] = []
     touched_problems = False
 
     for status, path in changes:
@@ -135,6 +165,12 @@ def review_pull_request(
             )
             continue
         pid, fname = parts[1], parts[2]
+        if status == "M" and fname == SOLUTION_FILE and path in base_files:
+            partial_info = _base_open_partial_speedup(repo_root, base, pid, base_by_id.get(pid, set()))
+            if partial_info is not None:
+                open_partial_speedups[pid] = partial_info
+                by_folder.setdefault(pid, []).append(fname)
+                continue
         if status != "A":
             if privileged:
                 notes.append(f"{path}: maintainer change (status {status}).")
@@ -148,7 +184,15 @@ def review_pull_request(
 
     if not touched_problems:
         notes.append("No changes under problems/.")
-        return {"errors": errors, "notes": notes, "needs": sorted(needs), "auto": False}
+        return {
+            "schema": 1,
+            "head_sha": head_sha,
+            "errors": errors,
+            "notes": notes,
+            "needs": sorted(needs),
+            "auto": False,
+            "speedup_records": [],
+        }
 
     records = {}
     for d in problem_dirs(repo_root):
@@ -180,7 +224,10 @@ def review_pull_request(
                     and not (prior & set(CLOSER_FILES)):
                 _review_restatement(pdir, pid, run_lean, notes, needs)
             elif (prior & set(FORMAL_FILES)) and added_set <= set(CLOSER_FILES):
-                _review_closer(repo_root, pdir, pid, prior, added_set, snap, author, privileged, cfg, run_lean, notes, needs)
+                _review_closer(
+                    repo_root, pdir, pid, prior, added_set, snap, author, privileged, cfg, run_lean,
+                    notes, needs, open_partial_speedups.get(pid), speedup_records,
+                )
             else:
                 if prior & set(CLOSER_FILES):
                     raise ValueError(f"{pid} is already closed on {base}.")
@@ -193,7 +240,15 @@ def review_pull_request(
             errors.append(f"problems/{pid}: {exc}")
 
     auto = not errors and bool(needs) and needs <= {"auto", "lean"}
-    return {"errors": errors, "notes": notes, "needs": sorted(needs), "auto": auto}
+    return {
+        "schema": 1,
+        "head_sha": head_sha,
+        "errors": errors,
+        "notes": notes,
+        "needs": sorted(needs),
+        "auto": auto,
+        "speedup_records": speedup_records,
+    }
 
 
 def _check_weekly_limit(repo_root, base, new_folders, records, cfg, now, errors) -> None:
@@ -369,14 +424,47 @@ def _review_restatement(pdir, pid, run_lean, notes, needs) -> None:
     )
 
 
-def _review_closer(repo_root, pdir, pid, prior, added_set, snap, author, privileged, cfg, run_lean, notes, needs) -> None:
-    if prior & set(CLOSER_FILES):
-        raise ValueError(f"{pid} is already closed.")
+def _review_closer(
+    repo_root,
+    pdir,
+    pid,
+    prior,
+    added_set,
+    snap,
+    author,
+    privileged,
+    cfg,
+    run_lean,
+    notes,
+    needs,
+    partial_info: Optional[Dict[str, Any]] = None,
+    speedup_records: Optional[List[Dict[str, Any]]] = None,
+) -> None:
+    prior_closers = prior & set(CLOSER_FILES)
+    if prior_closers:
+        if not (prior_closers == {SOLUTION_FILE} and added_set == {SOLUTION_FILE} and partial_info is not None):
+            raise ValueError(f"{pid} is already closed.")
     if len(added_set) != 1:
         raise ValueError(f"add only one closing file to {pid}, got {sorted(added_set)}.")
     cname = next(iter(added_set))
     rec = load_record(pdir)
-    info = read_closer(rec, pdir / cname, run_lean=run_lean)
+    info = read_closer(
+        rec,
+        pdir / cname,
+        run_lean=run_lean,
+        incumbent_source=partial_info["incumbent_source"] if partial_info is not None else None,
+        min_partial_speedup=float(cfg.get("min_partial_speedup", 1.5)),
+        min_record_improvement=float(cfg.get("min_record_improvement", 1.25)),
+    )
+    if partial_info is not None and info.get("eval"):
+        ev_prog = float(info["eval"].get("progress", 0.0))
+        prev_prog = float(partial_info["progress"])
+        if ev_prog <= prev_prog + 1e-6:
+            raise ValueError(
+                f"{pid}/{cname}: effective speedup {info['eval'].get('effective_speedup', 0):g}x "
+                f"({ev_prog * 100:.1f}%) does not advance the recorded progress "
+                f"({partial_info['best_speedup']:g}x, {prev_prog * 100:.1f}%)."
+            )
     if not rec.historical:
         _, c_warns = check_attribution(info["raw_attribution"], f"{pid}/{cname}", strict=True)
         notes.extend(c_warns)
@@ -393,6 +481,22 @@ def _review_closer(repo_root, pdir, pid, prior, added_set, snap, author, privile
                 f"{pid} is worth {item['points']:g} points: explain how you found the solution in a "
                 "'method' / `METHOD` field (at least a sentence; link code if you can)."
             )
+    if cname == SOLUTION_FILE and rec.opt is not None and rec.opt.mode == "speedup" and info.get("eval") and speedup_records is not None:
+        ev = info["eval"]
+        srec: Dict[str, Any] = {
+            "id": pid,
+            "outcome": info["outcome"],
+            "effective_speedup": ev["effective_speedup"],
+            "pooled_speedup": ev["metric"],
+            "target": rec.opt.target,
+            "progress": ev["progress"],
+        }
+        if ev.get("timing_groups"):
+            srec["group_speedups"] = {g: v["speedup"] for g, v in ev["timing_groups"].items()}
+        if "incumbent_speedup" in ev:
+            srec["incumbent_speedup"] = ev["incumbent_speedup"]
+            srec["improvement_over_incumbent"] = ev["improvement_over_incumbent"]
+        speedup_records.append(srec)
     if cname.endswith(".lean"):
         needs.add("lean")
         notes.append(f"problems/{pid}/{cname}: Lean {NOUN[info['outcome']]} passes lint; Lean CI compiles it against Mathlib.")
@@ -402,7 +506,8 @@ def _review_closer(repo_root, pdir, pid, prior, added_set, snap, author, privile
     elif cname == SOLUTION_FILE:
         needs.add("auto")
         detail = info.get("eval", {}).get("detail", "verified")
-        notes.append(f"problems/{pid}/{cname}: machine-verified solution by {info['solver']} ({detail}).")
+        kind_word = NOUN.get(info["outcome"], "solution")
+        notes.append(f"problems/{pid}/{cname}: machine-verified {kind_word} by {info['solver']} ({detail}).")
     else:
         needs.add("auto")
         notes.append(f"problems/{pid}/{cname}: machine-verified {NOUN[info['outcome']]} by {info['solver']}.")

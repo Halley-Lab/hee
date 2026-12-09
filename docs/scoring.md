@@ -19,8 +19,23 @@ The tier is how long the problem survived; for an open problem it is the tier re
 
 | Problem | Proposer and formalizer | Solver |
 | --- | --- | --- |
-| **Original** | the problem's points (1-pt floor, 5-pt bonus cap) | the problem's points when closed (1-pt floor, 5-pt bonus cap) |
+| **Original** | the problem's points (1-pt floor, 5-pt bonus cap; remaining share only after partial speedup records) | the problem's points when closed, or marginal logarithmic percentage slices on `speedup` tasks (1-pt floor, 5-pt bonus cap) |
 | **Classic** *(known open problem)* | 0 | 20 or 50 by difficulty level |
+
+## Proportional speedup scoring (`MODE = "speedup"`)
+
+Wall-clock speedup challenges (`MODE = "speedup"`) award **continuous logarithmic partial credit** instead of an all-or-nothing cliff, aligning solver incentives and removing any reward for setting inflated targets:
+
+- **Effective speedup & logarithmic share.** Let $S_{\text{eff}}$ be the candidate's median single-threaded speedup over `baseline.py` on holdout cases (for tasks with `TIMING_GROUPS`, the bottleneck across pooled and all timing groups: $S_{\text{eff}} = \min(S_{\text{pooled}}, \min_g S_g)$). Any verified submission with **$S_{\text{eff}} \ge 1.5\times$** unlocks logarithmic progress share
+  $$\alpha(S_{\text{eff}}) = \min\!\left(1,\; \frac{\ln S_{\text{eff}}}{\ln T}\right)$$
+  where $T$ is `TARGET` (for example, $5.30\times$ toward a $10\times$ target unlocks $\ln 5.30 / \ln 10 = \mathbf{72.43\%}$; reaching $S_{\text{eff}} \ge T$ unlocks **100%** and closes the problem).
+- **Incremental record breaking (`>= 1.25x` step) & marginal payouts.** While $\alpha < 1$, `problems/<id>/solution.py` merges automatically and the problem stays **Open** for further improvements. To overwrite an incumbent partial `solution.py`, a new submission must either beat the incumbent head-to-head on the same runner by **`>= 1.25x`** ($S_{\text{eff, new}} / S_{\text{eff, inc}} \ge 1.25$) or reach full **`>= TARGET`** (`100%`). Milestone $j$ advancing progress from $\alpha_{j-1}$ to $\alpha_j$ at merge time $t_j$ earns **only the newly unlocked delta**:
+  $$P_{\text{solver}, j} = (\alpha_j - \alpha_{j-1}) \cdot P(t_j)$$
+  (with the `< 24 h` fast-solve floor scaled proportionally to $(\alpha_j - \alpha_{j-1}) \cdot 1$ pt). Total solver payouts across all milestones never exceed 100% of the problem's survival trajectory.
+- **Proportional freezing of proposer survival points.** When milestone $j$ unlocks $\Delta\alpha_j = \alpha_j - \alpha_{j-1}$ at time $t_j$, that $\Delta\alpha_j$ fraction of the proposer's (and formalizer's) survival score is immediately settled and frozen at $P(t_j)$; only the remaining unsolved share $(1 - \alpha_m)$ continues accruing with time $t$:
+  $$P_{\text{proposer}}(t) = \sum_{j=1}^{m} (\alpha_j - \alpha_{j-1}) P(t_j) + (1 - \alpha_m) P(t)$$
+  Setting an unrealistically high `TARGET` therefore yields no unearned full-rate survival points once solvers achieve partial speedups.
+- **Trusted CI measurement.** Speedup ratios are never typed by contributors: the isolated `Referee` CI workflow benchmarks `solution.py` and uploads a verified verdict artifact, which `Triage` validates and stamps as an `HEE-Speedup-Record` JSON trailer in the squash-merge commit on `main` (with `maintainers/speedups.json` available for maintainer-verified GPU runs).
 
 - **Clock.** Starts when `problem.lean`, `problem.py`, or `task.py` + `baseline.py` is merged into `main` and stops when the first valid closing
   file is merged. Times are git merge times, the same on the command line and on the website; nothing typed into a

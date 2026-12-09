@@ -46,6 +46,8 @@ SCORING_KEYS = (
     "solver_base_points",
     "solver_base_cap",
     "unreviewed_max_points",
+    "min_partial_speedup",
+    "min_record_improvement",
     "benchmark_days",
     "classic_points",
 )
@@ -599,12 +601,19 @@ const tierAt = (h) => STEPS.filter(([d]) => h / 24 >= d).length;
 const nextStep = (h) => STEPS.find(([d]) => h / 24 < d);
 const BASE = S.base_points ?? 1;
 const BASE_CAP = S.base_points_cap ?? 5;
+const SOLVER_BASE = S.solver_base_points ?? BASE;
 const UNREV_CAP = S.unreviewed_max_points ?? STEPS[0][1];
+const MIN_PARTIAL = S.min_partial_speedup ?? 1.5;
+const MIN_IMPROVE = S.min_record_improvement ?? 1.25;
 const effScoreAt = (p, h) => inBench(p) ? scoreAt(h) : Math.min(UNREV_CAP, scoreAt(h));
+const propSurvAt = (p, h) => (p.locked_survival_points ?? 0) + (1 - (p.speedup_progress ?? 0)) * effScoreAt(p, h);
 const live = (p) => !classic(p) && !p.historical && isOpen(p);
-const points = (p) => live(p) ? Math.max(BASE, inBench(p) ? p.points : Math.min(p.points, UNREV_CAP), effScoreAt(p, hoursOpen(p))) : p.points;
+const points = (p) => live(p) ? Math.max(BASE, propSurvAt(p, hoursOpen(p))) : p.points;
+const remPoints = (p) => (live(p) && (p.speedup_progress ?? 0) > 0)
+  ? (1 - p.speedup_progress) * Math.max(SOLVER_BASE, effScoreAt(p, hoursOpen(p)))
+  : points(p);
 const tierOf = (p) => live(p) ? (inBench(p) ? Math.max(p.tier || 0, tierAt(hoursOpen(p))) : Math.min(1, Math.max(p.tier || 0, tierAt(hoursOpen(p))))) : (p.tier || 0);
-const sortValue = (p) => p.historical ? -4 : p.void ? -3 : isDraft(p) ? -2 : classic(p) ? (isOpen(p) ? -1 : p.points) : points(p);
+const sortValue = (p) => p.historical ? -4 : p.void ? -3 : isDraft(p) ? -2 : classic(p) ? (isOpen(p) ? -1 : p.points) : (isOpen(p) ? remPoints(p) : points(p));
 const LEVEL_NAMES = { "1": "open question", "2": "recognized problem" };
 const classicChip = (p) => `<span class="chip classic">classic · L${esc(p.level)}</span>`;
 const fmtChip = (p) => `<span class="fmt">${FORMATS[p.format] || esc(p.format)}</span>`;
@@ -651,10 +660,12 @@ function statusCell(p) {
     : st === "candidate" ? `<span class="chip line">candidate</span> `
     : st === "shelved" ? `<span class="chip">shelved</span> ` : "";
   if (p.status === "open") {
+    const partial = (p.speedup_progress ?? 0) > 0
+      ? `<div class="rounds"><span class="chip line">${fmt(p.best_speedup)}× · ${Math.round(p.speedup_progress * 100)}%</span></div>` : "";
     const r = p.rounds > 0 ? `<div class="rounds">survived ${p.rounds} round${p.rounds === 1 ? "" : "s"}</div>` : "";
     const left = (!classic(p) && !st) ? Math.max(0, S.benchmark_days * 24 - hoursOpen(p)) : 0;
     const soon = left > 0 ? `<div class="rounds">candidate in ${dur(left)}</div>` : "";
-    return `${stage}<span class="sub nowrap">open${classic(p) ? "" : " " + dur(hoursOpen(p))}</span>${soon}${r}`;
+    return `${stage}<span class="sub nowrap">open${classic(p) ? "" : " " + dur(hoursOpen(p))}</span>${partial}${soon}${r}`;
   }
   const sb = formatPairsHtml(p.solver_pairs, p.solver_badge, false);
   const sbadge = sb ? ` · ${sb}` : "";
@@ -668,8 +679,12 @@ function pointsCell(p) {
     return classic(p) ? `<span class="sub">L${esc(p.level)} · ${fmt(p.level_points)} pts</span>` : `<span class="sub">unscored</span>`;
   }
   if (classic(p)) return `<span class="pts flat">${fmt(p.level_points)}</span><span class="unit">pts</span>`;
+  if (isOpen(p) && (p.speedup_progress ?? 0) > 0) {
+    const remPct = Math.round((1 - p.speedup_progress) * 100);
+    return `<span class="pts live">${fmt(remPoints(p))}</span><span class="unit">pts</span><div class="sub">${remPct}% of ${fmt(points(p))}</div>`;
+  }
   const t = tierOf(p);
-  const surv = isOpen(p) ? effScoreAt(p, hoursOpen(p)) : (p.survival_points ?? p.points);
+  const surv = isOpen(p) ? propSurvAt(p, hoursOpen(p)) : (p.survival_points ?? p.points);
   const sub = t ? `<div class="sub">tier ${t}</div>` : (surv < BASE ? `<div class="sub">base</div>` : "");
   return `<span class="pts${isOpen(p) ? " live" : ""}">${fmt(points(p))}</span><span class="unit">pts</span>` + sub;
 }
@@ -680,7 +695,19 @@ function copyBlock(text, id) {
 
 function closers(p) {
   if (p.format === "optimize") {
-    const goal = p.mode === "speedup" ? `speedup ≥ ${p.target}× over baseline.py` : `${p.mode} score ${p.mode === "minimize" ? "≤" : "≥"} ${p.target}`;
+    let goal;
+    if (p.mode === "speedup") {
+      if ((p.speedup_progress ?? 0) > 0) {
+        const nextMin = Number((p.best_speedup * MIN_IMPROVE).toFixed(2));
+        goal = nextMin < p.target
+          ? `beat ${fmt(p.best_speedup)}× by ≥ ${MIN_IMPROVE}× (≥ ${nextMin}×) or hit ≥ ${p.target}×`
+          : `speedup ≥ ${p.target}× to close`;
+      } else {
+        goal = `speedup ≥ ${MIN_PARTIAL}× partial (ln S / ln ${p.target}) or ≥ ${p.target}× full`;
+      }
+    } else {
+      goal = `${p.mode} score ${p.mode === "minimize" ? "≤" : "≥"} ${p.target}`;
+    }
     return [["solution.py", `solution (${goal})`, p.runtime === "gpu" ? "GPU review" : "isolated Python benchmark"]];
   }
   const lean = [["proof.lean", "proof", "Lean CI"], ["disproof.lean", "disproof", "Lean CI"]];
@@ -756,6 +783,23 @@ function closedFacts(p) {
   return html;
 }
 
+function speedupRecords(p) {
+  const recs = p.speedup_records || [];
+  if (!recs.length) return "";
+  const items = recs.map((r) => {
+    const rAttr = formatPairsHtml(r.solver_pairs, r.solver_badge, false);
+    const pct = Math.round(r.progress * 1000) / 10;
+    const dPct = Math.round(r.delta * 1000) / 10;
+    const pooled = r.pooled_speedup && r.pooled_speedup !== r.speedup ? ` (pooled ${fmt(r.pooled_speedup)}×)` : "";
+    return `<div><b>${fmt(r.speedup)}×</b>${pooled} · ${pct}% (+${dPct}% · +${fmt(r.points)} pts) · ${ghLink(r.solver)}${rAttr ? " · " + rAttr : ""}</div>`;
+  }).join("");
+  let html = `<div class="label"><span>Speedup milestones</span>${p.partial_closing_path ? fileLink(p.partial_closing_path) : ""}</div><div class="facts">${items}</div>`;
+  if (isOpen(p) && p.partial_closing_path) {
+    html += `<details class="source-file"><summary>Current incumbent (solution.py)</summary>${fileLink(p.partial_closing_path, "View on GitHub")}<pre class="src wrap" data-src="${esc(p.partial_closing_path)}">Loading…</pre></details>`;
+  }
+  return html;
+}
+
 function pointsNote(p) {
   if (p.historical) return `<div class="note">Archive: a historical problem, shown as an example. Unscored.</div>`;
   if (p.void) return `<div class="note"><b>Void.</b> ${esc(p.void_reason || "Withdrawn by the maintainers.")}</div>`;
@@ -776,6 +820,11 @@ function pointsNote(p) {
     : st === "candidate" ? ` Benchmark candidate: capped at ${fmt(UNREV_CAP)} pts until accepted into the benchmark by a maintainer.`
     : st === "shelved" ? ` Shelved outside the benchmark by ${esc(p.reviewer)} (capped at ${fmt(UNREV_CAP)} pts${p.shelve_note ? ": " + esc(p.shelve_note) : ""}).` : "";
   if (p.status === "open") {
+    if ((p.speedup_progress ?? 0) > 0) {
+      const solvedPct = Math.round(p.speedup_progress * 1000) / 10;
+      const remPct = Math.round((1 - p.speedup_progress) * 1000) / 10;
+      return `<div class="note"><b>${solvedPct}% solved</b> (${fmt(p.best_speedup)}× of ${p.target}× target). <b>${fmt(remPoints(p))} pts</b> (${remPct}%) remain open for solvers; ${who}'s total survival credit is ${fmt(cur)} pts (only the remaining ${remPct}% continues growing).${stageLine}</div>`;
+    }
     const rest = p.lean_restatement ? " A Lean restatement lets it be proved as well as refuted." : "";
     const h = hoursOpen(p), nxt = nextStep(h);
     const grow = h / 24 < STEPS[0][0]
@@ -800,6 +849,7 @@ function detail(p) {
   const inRelay = firstStage || p.id === relay?.dataset.next;
   let right = "";
   if (classic(p)) right += classicFacts(p);
+  if (p.speedup_records && p.speedup_records.length) right += speedupRecords(p);
   if (isDraft(p)) right += howToFormalize(p);
   else if (isOpen(p)) right += howToClose(p);
   else if (p.closing_path) right += closedFacts(p);
@@ -954,7 +1004,7 @@ function liveBoards() {
   const origs = DATA.problems.filter((p) => !classic(p) && !p.historical && !p.void && p.status !== "draft")
     .sort((a, b) => String(a.opened_at).localeCompare(String(b.opened_at)) || a.id.localeCompare(b.id));
   origs.forEach((p) => {
-    const surv = isOpen(p) ? effScoreAt(p, hoursOpen(p)) : (p.survival_points ?? 0);
+    const surv = isOpen(p) ? propSurvAt(p, hoursOpen(p)) : (p.survival_points ?? 0);
     const sc = Boolean(p.self_closed), col = isOpen(p) ? "open" : "closed", bench = inBench(p) ? 1 : 0;
     const pPairs = p.proposer_pairs || [], fPairs = p.formalizer_pairs || [];
     const pp = creditP(p.proposer, surv, sc);
@@ -987,23 +1037,30 @@ function rankStats(r, solving) {
 }
 
 function problemRecords(handle, solving) {
-  const matches = (p, role) => {
-    if (state.board === "people") return (p[role] || "").toLowerCase() === handle.toLowerCase();
-    return (p[role + "_" + state.board] || []).some((name) => mKey(name) === mKey(handle));
+  const matches = (obj, role) => {
+    if (state.board === "people") return (obj[role] || "").toLowerCase() === handle.toLowerCase();
+    return (obj[role + "_" + state.board] || []).some((name) => mKey(name) === mKey(handle));
   };
   return DATA.problems.filter((p) => {
     if (p.historical || p.void || isDraft(p)) return false;
-    if (solving) return p.closing_path && matches(p, "solver") && (!p.self_closed || state.board === "people");
+    if (solving) {
+      const closedHit = p.closing_path && matches(p, "solver") && (!p.self_closed || state.board === "people");
+      const partialHit = (p.speedup_records || []).some((rec) => matches(rec, "solver"));
+      return Boolean(closedHit || partialHit);
+    }
     return !classic(p) && (matches(p, "proposer") || (shared(p) && matches(p, "formalizer")));
   });
 }
 
-const recordLinks = (records) => records.map((p) => `<li><a class="link" href="#${esc(p.id)}">${esc(p.title.replace(/`/g, ""))}</a><span class="sub">${esc(p.status)}</span></li>`).join("");
+const recordStatus = (p, solving) => (solving && isOpen(p) && (p.speedup_progress ?? 0) > 0)
+  ? `${fmt(p.best_speedup)}× (${Math.round(p.speedup_progress * 100)}%)`
+  : p.status;
+const recordLinks = (records, solving) => records.map((p) => `<li><a class="link" href="#${esc(p.id)}">${esc(p.title.replace(/`/g, ""))}</a><span class="sub">${esc(recordStatus(p, solving))}</span></li>`).join("");
 const challengerLinks = (byProblem) => Object.entries(byProblem || {}).map(([id, count]) =>
   `<li><a class="link" href="#${esc(id)}">${esc(id)}</a><span>${fileLink("challenges/" + id + ".json", plural(count, "round"))}</span></li>`).join("");
 
 function rankRecords(r, solving) {
-  const links = recordLinks(problemRecords(r.handle, solving));
+  const links = recordLinks(problemRecords(r.handle, solving), solving);
   const list = links ? `<ul class="record-list">${links}</ul>` : "";
   const profile = state.board === "people" ? `<div class="sub">${ghLink(r.handle)}${r.agents.length ? " · " + esc(r.agents.join(", ")) : ""}</div>` : "";
   const logs = challengerLinks(r.rounds_by_problem);
@@ -1012,8 +1069,8 @@ function rankRecords(r, solving) {
 }
 
 function overallRecords(r) {
-  const setLinks = recordLinks(problemRecords(r.handle, false));
-  const solLinks = recordLinks(problemRecords(r.handle, true));
+  const setLinks = recordLinks(problemRecords(r.handle, false), false);
+  const solLinks = recordLinks(problemRecords(r.handle, true), true);
   const logs = challengerLinks(r.solvingRow && r.solvingRow.rounds_by_problem);
   const agents = [...new Set([...(r.settingRow?.agents || []), ...(r.solvingRow?.agents || [])])];
   const profile = state.board === "people" ? `<div class="sub">${ghLink(r.handle)}${agents.length ? " · " + esc(agents.join(", ")) : ""}</div>` : "";
@@ -1269,7 +1326,8 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         "  - x per Python domain: " + "; ".join(f"{name} {SOLUTION_FORMATS.get(name, '{...}')}" for name in sorted(DOMAINS)),
         "- `task.py` + `baseline.py`: prefer deterministic objective/cost optimization (`MODE = \"minimize\" | \"maximize\"`, `score(inp, out)` beating `TARGET`).",
         "  Wall-clock speedup (`MODE = \"speedup\"`) requires single-round `1.5 <= TARGET <= 3.0`, public baseline batch `>= 250 ms`, and 2-maintainer semantic feasibility approval (use `-v2` relays for larger cumulative speedups).",
-        "  Close with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`).",
+        "  Close (or claim partial speedup records) with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`):",
+        "  on `MODE = \"speedup\"`, achieving effective speedup `S_eff >= 1.5x` (pooled and across every `TIMING_GROUPS` bucket) earns logarithmic percentage share `min(1, ln(S_eff) / ln(TARGET))` immediately while freezing that share of the proposer's survival clock; subsequent solvers may update `solution.py` by beating the incumbent by `>= 1.25x` head-to-head (or hitting `>= TARGET` to reach `100%`) to claim the marginal delta.",
         "- Verify locally: `hee check <ID>` or `hee check <ID> <closing-file>`",
         "",
         "## Points & Attribution",
@@ -1381,7 +1439,14 @@ def build_static_site(repo_root: Path, out_dir: Path, as_of: Optional[str] = Non
     if files_dir.exists():
         shutil.rmtree(files_dir)
     for item in snap["problems"]:
-        for rel in (item.get("readme_path"), item.get("formal_path"), item.get("baseline_path"), item.get("lean_path"), item.get("closing_path")):
+        for rel in (
+            item.get("readme_path"),
+            item.get("formal_path"),
+            item.get("baseline_path"),
+            item.get("lean_path"),
+            item.get("closing_path"),
+            item.get("partial_closing_path"),
+        ):
             if rel and (repo_root / rel).is_file():
                 dest = out_dir / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)

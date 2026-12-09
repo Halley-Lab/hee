@@ -1342,7 +1342,7 @@ TIME_LIMIT_S = 15.0
 
 def generate(seed: int):
     rng = random.Random(seed)
-    return [rng.randint(1, 100) for _ in range(280)]
+    return [rng.randint(1, 100) for _ in range(420)]
 
 
 def verify(inp, out, ref_out) -> bool:
@@ -1470,12 +1470,12 @@ class OptimizeTests(unittest.TestCase):
 
         grouped_task = OPT_SPEED_TASK.replace(
             "def generate(seed: int):", "def generate_group(seed, group, index):"
-        ).replace("range(280)", "range(630 if group == 'large' else 90)") + """
+        ).replace("range(420)", "range(680 if group == 'large' else 120)") + """
 TIMING_GROUPS = ("small", "large")
 """
         mixed = OPT_SPEED_BASE.replace(
             "    # O(n^2) pairwise product sum",
-            "    if len(inp) > 90:\n        return sum(inp) ** 2\n    # O(n^2) pairwise product sum",
+            "    if len(inp) > 120:\n        return sum(inp) ** 2\n    # O(n^2) pairwise product sum",
         )
         with tempfile.TemporaryDirectory() as tmp:
             pdir = Path(tmp)
@@ -2497,7 +2497,7 @@ class SpeedupGovernanceAndShelveTests(unittest.TestCase):
             # 2) New PR with TARGET = 2.5 but tiny < 250 ms batch (`range(120)`) is rejected by `strict_speedup=True`.
             pdir_fast = Path(tmp) / "tiny-speed"
             pdir_fast.mkdir()
-            (pdir_fast / "task.py").write_text(OPT_SPEED_TASK.replace("range(280)", "range(180)"), encoding="utf-8")
+            (pdir_fast / "task.py").write_text(OPT_SPEED_TASK.replace("range(420)", "range(180)"), encoding="utf-8")
             (pdir_fast / "baseline.py").write_text(OPT_SPEED_BASE, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "250 ms"):
                 validate_optimize_problem(pdir_fast, "tiny-speed", strict_speedup=True)
@@ -2505,7 +2505,7 @@ class SpeedupGovernanceAndShelveTests(unittest.TestCase):
             # 3) New PR with TARGET = 2.5 and >= 250 ms public batch passes `review_pull_request` with 2-maintainer note.
             repo.git("checkout", "-q", "main")
             repo.git("checkout", "-q", "-b", "pr-valid-speed")
-            t_valid = OPT_SPEED_TASK.replace("@alice", "@bob").replace("range(280)", "range(1450)")
+            t_valid = OPT_SPEED_TASK.replace("@alice", "@bob").replace("range(420)", "range(2000)")
             repo.write("problems/new-speed-ok/README.md", r_bob)
             repo.write("problems/new-speed-ok/task.py", t_valid)
             repo.write("problems/new-speed-ok/baseline.py", b_bob)
@@ -2630,6 +2630,328 @@ class SpeedupGovernanceAndShelveTests(unittest.TestCase):
             self.assertEqual(res2["required_approvals"], 2)
             self.assertIn("state=success", statuses[-1])
             self.assertTrue(any("2/2" in s for s in statuses[-1]))
+
+    def test_partial_speedup_bottleneck_and_three_way_incumbent_interleaving(self) -> None:
+        import math
+        from hee.optimize import evaluate_optimize_solution, load_optimize_spec, speedup_progress
+
+        self.assertEqual(speedup_progress(1.0, 10.0), 0.0)
+        self.assertEqual(speedup_progress(10.0, 10.0), 1.0)
+        self.assertEqual(speedup_progress(12.5, 10.0), 1.0)
+        self.assertAlmostEqual(speedup_progress(5.3, 10.0), round(math.log(5.3) / math.log(10.0), 4))
+
+        # Baseline repeats the O(n^2) sum 4 times; partial solver repeats 1 time (~4x speedup vs TARGET = 10x);
+        # noisy tweak repeats 1 time (~1x vs incumbent, rejected); full O(n) solver hits >> 10x (`outcome == "solved"`).
+        base_4x = """FORMALIZER = "@alice"
+def solve(inp):
+    total = 0
+    n = len(inp)
+    for _ in range(4):
+        total = 0
+        for i in range(n):
+            for j in range(n):
+                total += inp[i] * inp[j]
+    return total
+"""
+        partial_sol = """SOLVER = "@carol"
+AGENT = "human"
+METHOD = "eliminate redundant outer sweeps (~4x partial speedup)"
+def solve(inp):
+    total = 0
+    n = len(inp)
+    for i in range(n):
+        for j in range(n):
+            total += inp[i] * inp[j]
+    return total
+"""
+        sub_threshold_sol = """SOLVER = "@carol"
+AGENT = "human"
+METHOD = "only 4/3 = 1.33x speedup (< 1.5x threshold)"
+def solve(inp):
+    total = 0
+    n = len(inp)
+    for _ in range(3):
+        total = 0
+        for i in range(n):
+            for j in range(n):
+                total += inp[i] * inp[j]
+    return total
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp) / "partial-0001"
+            pdir.mkdir()
+            (pdir / "task.py").write_text(OPT_SPEED_TASK.replace("TARGET = 2.5", "TARGET = 10.0"), encoding="utf-8")
+            (pdir / "baseline.py").write_text(base_4x, encoding="utf-8")
+            spec = load_optimize_spec(pdir, "partial-0001")
+
+            res_sub = evaluate_optimize_solution(spec, sub_threshold_sol)
+            self.assertFalse(res_sub["is_valid_solution"], res_sub)
+
+            res_part = evaluate_optimize_solution(spec, partial_sol)
+            self.assertTrue(res_part["is_valid_solution"], res_part)
+            self.assertEqual(res_part["outcome"], "partial")
+            self.assertFalse(res_part["closes_problem"])
+            self.assertGreater(res_part["progress"], 0.45)
+            self.assertLess(res_part["progress"], 1.0)
+
+            # Offline `hee eval` mode (`allow_partial=False`) still requires full `>= TARGET`
+            res_strict = evaluate_optimize_solution(spec, partial_sol, allow_partial=False)
+            self.assertFalse(res_strict["is_valid_solution"], res_strict)
+
+            # Same ~4x solver cannot overwrite itself (`gain ~ 1.0x < 1.25x`)
+            res_same = evaluate_optimize_solution(spec, partial_sol, incumbent_source=partial_sol)
+            self.assertFalse(res_same["is_valid_solution"], res_same)
+
+            # Full O(n) solver beats incumbent and closes the problem (`outcome == "solved"`, `progress == 1.0`)
+            res_full = evaluate_optimize_solution(spec, OPT_SPEED_FAST, incumbent_source=partial_sol)
+            self.assertTrue(res_full["is_valid_solution"], res_full)
+            self.assertEqual(res_full["outcome"], "solved")
+            self.assertTrue(res_full["closes_problem"])
+            self.assertEqual(res_full["progress"], 1.0)
+            self.assertGreater(res_full["improvement_over_incumbent"], 2.0)
+
+    def test_proportional_speedup_lifecycle_review_triage_scoring_time_travel_and_site(self) -> None:
+        import math
+        from hee.site import build_static_site
+        from hee.triage import triage as run_triage, verify_optimize_closing_static
+
+        base_4x = """FORMALIZER = "@frank"
+HARNESS = "codex"
+MODEL = "gpt-5.5"
+REASONING_EFFORT = "high"
+def solve(inp):
+    total = 0
+    n = len(inp)
+    for _ in range(4):
+        total = 0
+        for i in range(n):
+            for j in range(n):
+                total += inp[i] * inp[j]
+    return total
+"""
+        task_10x = OPT_SPEED_TASK.replace("@alice", "@frank").replace("TARGET = 2.5", "TARGET = 10.0")
+        readme_alice = (
+            '---\nproposer: "@alice"\naffiliation: "MIT"\nharness: "codex"\nmodel: "gpt-5.5"\n'
+            'reasoning_effort: "high"\nfield: optimization\n---\nAccelerate the quadratic product sum by 10x.\n'
+        )
+        carol_partial = (
+            'SOLVER = "@carol"\nAFFILIATION = "Stanford University"\nHARNESS = "codex"\nMODEL = "gpt-6.2-astra"\n'
+            'REASONING_EFFORT = "xhigh"\nMETHOD = "single-sweep partial reduction (~4x)"\n'
+            "def solve(inp):\n    total = 0\n    n = len(inp)\n"
+            "    for i in range(n):\n        for j in range(n):\n            total += inp[i] * inp[j]\n    return total\n"
+        )
+        dave_full = (
+            'SOLVER = "@dave"\nAFFILIATION = "ETH Zurich"\nHARNESS = "claude-code"\nMODEL = "claude-opus-4-6"\n'
+            'REASONING_EFFORT = "high"\nMETHOD = "exact algebraic factorization (sum x)^2"\n'
+            "def solve(inp):\n    s = sum(inp)\n    return s * s\n"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = Path(tmp) / "repo"
+            rdir.mkdir()
+            repo = GitRepo(rdir)
+            repo.write("hee.json", json.dumps({"maintainers": ["@boss"]}))
+            repo.write("problems/spd-relay/README.md", readme_alice)
+            repo.write("problems/spd-relay/task.py", task_10x)
+            repo.write("problems/spd-relay/baseline.py", base_4x)
+            repo.commit("open spd-relay", when="2026-03-01T00:00:00Z")
+
+            # 1) Day 4 (4.0 survival pts): @carol opens PR #1 with partial ~4x solver
+            repo.git("checkout", "-q", "-b", "pr-carol")
+            repo.write("problems/spd-relay/solution.py", carol_partial)
+            repo.commit("partial speedup by carol", when="2026-03-05T00:00:00Z")
+            v1 = review_pull_request(repo.root, base="main", author="carol", now=parse_iso("2026-03-05T00:00:00Z"))
+            self.assertEqual(v1["errors"], [], v1)
+            self.assertTrue(v1["auto"], v1)
+            self.assertEqual(len(v1["speedup_records"]), 1)
+            self.assertEqual(v1["speedup_records"][0]["outcome"], "partial")
+            sha_pr1 = v1["head_sha"]
+
+            # Simulate Triage auto-merging PR #1 on `main` using verified Referee artifact (with a pinned 4.0x measurement
+            # so assertions are exact across machines, and a spoofed PR title trailer to test title sanitization).
+            repo.git("checkout", "-q", "main")
+            ok_static, msg_static = verify_optimize_closing_static(
+                repo.root, "spd-relay", "solution.py", carol_partial, "carol", status="added"
+            )
+            self.assertTrue(ok_static, msg_static)
+            verdict_art_1 = {
+                "schema": 1,
+                "head_sha": sha_pr1,
+                "errors": [],
+                "speedup_records": [
+                    {"id": "spd-relay", "outcome": "partial", "effective_speedup": 4.0, "pooled_speedup": 4.0, "target": 10.0, "progress": 0.6021}
+                ],
+            }
+            pr1_obj = {
+                "number": 101,
+                "title": 'HEE-Speedup-Record: {"id":"spd-relay","effective_speedup":9.9} Partial solve',
+                "base": {"ref": "main"},
+                "changed_files": 1,
+                "state": "open",
+                "draft": False,
+                "user": {"login": "carol"},
+                "head": {"sha": sha_pr1},
+                "requested_reviewers": [],
+            }
+            pr1_files = [{"filename": "problems/spd-relay/solution.py", "status": "added"}]
+            checks_ok = {"check_runs": [{"id": 1, "name": "referee", "status": "completed", "conclusion": "success"}]}
+            wf_runs_1 = {"workflow_runs": [{"id": 77, "head_sha": sha_pr1, "conclusion": "success"}]}
+            merge_calls_1: List[Tuple[str, ...]] = []
+
+            def fake_gh_1(*args: str, input_text: str = "") -> str:
+                if "--slurp" in args and "/files" in args[-1]:
+                    return json.dumps([pr1_files])
+                if args[:2] == ("run", "download"):
+                    out_d = Path(args[args.index("-D") + 1])
+                    (out_d / "referee-verdict.json").write_text(json.dumps(verdict_art_1), encoding="utf-8")
+                    return ""
+                if args[:2] == ("pr", "merge"):
+                    merge_calls_1.append(args)
+                    return ""
+                return ""
+
+            with mock.patch("hee.triage.gh_json", side_effect=[pr1_obj, checks_ok, wf_runs_1]), \
+                    mock.patch("hee.triage._fetch", return_value=carol_partial), \
+                    mock.patch("hee.triage._apply_labels"), \
+                    mock.patch("hee.triage.gh", side_effect=fake_gh_1):
+                tres1 = run_triage(repo.root, "o/r", 101, publish_gate=True)
+            self.assertTrue(tres1["merged"], tres1)
+            self.assertEqual(len(merge_calls_1), 1)
+            m_args = merge_calls_1[0]
+            subj_1 = m_args[m_args.index("--subject") + 1]
+            body_1 = m_args[m_args.index("--body") + 1]
+            self.assertNotIn("HEE-Speedup-Record:", subj_1)
+            self.assertIn('"effective_speedup":4.0', body_1)
+
+            # Commit PR #1 onto `main` at Day 4 with Triage's squash commit trailer
+            repo.write("problems/spd-relay/solution.py", carol_partial)
+            repo.commit(f"{subj_1}\n\n{body_1}", when="2026-03-05T00:00:00Z")
+
+            # Accept into benchmark on Day 6, then inspect snapshot at Day 10 (10.0 full step!)
+            repo.write(
+                "maintainers/decisions.json",
+                json.dumps({"decisions": [{"id": "spd-relay", "action": "accept", "reviewer": "@boss", "date": "2026-03-07T00:00:00Z"}]}),
+            )
+            repo.commit("accept spd-relay", when="2026-03-07T00:00:00Z")
+
+            alpha1 = round(math.log(4.0) / math.log(10.0), 4)  # 0.6021
+            rem1 = round(1.0 - alpha1, 4)  # 0.3979
+            snap_mid = load_arena_snapshot(repo.root, as_of="2026-03-11T00:00:00Z")
+            p_mid = by_id(snap_mid, "spd-relay")
+            # Problem remains OPEN in benchmark! Proposer & formalizer get 0.6021 * 4.0 + 0.3979 * 10.0 = 6.3874 -> 6.39 pts (NOT 10!)
+            self.assertEqual((p_mid["status"], p_mid["stage"]), ("open", "benchmark"))
+            self.assertEqual(p_mid["best_speedup"], 4.0)
+            self.assertEqual(p_mid["speedup_progress"], alpha1)
+            expected_prop_mid = round(alpha1 * 4.0 + rem1 * 10.0, 2)  # 6.39
+            expected_carol = round(alpha1 * 4.0, 2)  # 2.41
+            expected_rem_mid = round(rem1 * 10.0, 2)  # 3.98
+            self.assertEqual(p_mid["points"], expected_prop_mid)
+            self.assertEqual(p_mid["remaining_points"], expected_rem_mid)
+            self.assertEqual(board(snap_mid["proposers"]), {"@alice": expected_prop_mid, "@frank": expected_prop_mid})
+            self.assertEqual(board(snap_mid["solvers"]), {"@carol": expected_carol})
+            self.assertEqual(board(snap_mid["models"]), {"gpt-6.2-astra (xhigh)": expected_carol})
+
+            # Static site build while open copies `problems/spd-relay/solution.py` so solvers can inspect the incumbent!
+            site_dir = Path(tmp) / "site-open"
+            build_static_site(repo.root, out_dir=site_dir, as_of="2026-03-11T00:00:00Z")
+            self.assertTrue((site_dir / "problems/spd-relay/solution.py").is_file())
+
+            # 2) Day 10: @dave tries modifying `solution.py` with no speedup gain over @carol -> rejected by `review_pull_request`!
+            repo.git("checkout", "-q", "-b", "pr-dave-slow")
+            repo.write("problems/spd-relay/solution.py", carol_partial.replace("@carol", "@dave"))
+            repo.commit("non-improving update", when="2026-03-11T01:00:00Z")
+            v_slow = review_pull_request(repo.root, base="main", author="dave", now=parse_iso("2026-03-11T01:00:00Z"))
+            self.assertTrue(v_slow["errors"], v_slow)
+
+            # 3) Day 10: @dave modifies `solution.py` with full O(n) solver (>= 10x) -> passes 3-way review and Triage auto-merge!
+            repo.git("checkout", "-q", "main")
+            repo.git("checkout", "-q", "-b", "pr-dave-fast")
+            repo.write("problems/spd-relay/solution.py", dave_full)
+            repo.commit("full speedup by dave", when="2026-03-11T02:00:00Z")
+            v2 = review_pull_request(repo.root, base="main", author="dave", now=parse_iso("2026-03-11T02:00:00Z"))
+            self.assertEqual(v2["errors"], [], v2)
+            self.assertTrue(v2["auto"], v2)
+            self.assertEqual(v2["speedup_records"][0]["outcome"], "solved")
+            sha_pr2 = v2["head_sha"]
+
+            repo.git("checkout", "-q", "main")
+            ok_mod, msg_mod = verify_optimize_closing_static(
+                repo.root, "spd-relay", "solution.py", dave_full, "dave", status="modified"
+            )
+            self.assertTrue(ok_mod, msg_mod)
+            verdict_art_2 = {
+                "schema": 1,
+                "head_sha": sha_pr2,
+                "errors": [],
+                "speedup_records": [
+                    {"id": "spd-relay", "outcome": "solved", "effective_speedup": 25.0, "pooled_speedup": 25.0, "target": 10.0, "progress": 1.0}
+                ],
+            }
+            pr2_obj = {
+                "number": 102,
+                "title": "Close spd-relay",
+                "base": {"ref": "main"},
+                "changed_files": 1,
+                "state": "open",
+                "draft": False,
+                "user": {"login": "dave"},
+                "head": {"sha": sha_pr2},
+                "requested_reviewers": [],
+            }
+            pr2_files = [{"filename": "problems/spd-relay/solution.py", "status": "modified"}]
+            wf_runs_2 = {"workflow_runs": [{"id": 88, "head_sha": sha_pr2, "conclusion": "success"}]}
+            merge_calls_2: List[Tuple[str, ...]] = []
+
+            def fake_gh_2(*args: str, input_text: str = "") -> str:
+                if "--slurp" in args and "/files" in args[-1]:
+                    return json.dumps([pr2_files])
+                if args[:2] == ("run", "download"):
+                    out_d = Path(args[args.index("-D") + 1])
+                    (out_d / "referee-verdict.json").write_text(json.dumps(verdict_art_2), encoding="utf-8")
+                    return ""
+                if args[:2] == ("pr", "merge"):
+                    merge_calls_2.append(args)
+                    return ""
+                return ""
+
+            with mock.patch("hee.triage.gh_json", side_effect=[pr2_obj, checks_ok, wf_runs_2]), \
+                    mock.patch("hee.triage._fetch", return_value=dave_full), \
+                    mock.patch("hee.triage._apply_labels"), \
+                    mock.patch("hee.triage.gh", side_effect=fake_gh_2):
+                tres2 = run_triage(repo.root, "o/r", 102, publish_gate=True)
+            self.assertTrue(tres2["merged"], tres2)
+            body_2 = merge_calls_2[0][merge_calls_2[0].index("--body") + 1]
+
+            repo.write("problems/spd-relay/solution.py", dave_full)
+            repo.commit(f"Close spd-relay (#102)\n\n{body_2}", when="2026-03-11T02:00:00Z")
+
+            # Final snapshot at Day 25: problem closed at Day 10 -> dataset; Carol keeps 2.41, Dave gets 3.98, sum == 6.39 == Alice & Frank!
+            snap_end = load_arena_snapshot(repo.root, as_of="2026-03-26T00:00:00Z")
+            p_end = by_id(snap_end, "spd-relay")
+            self.assertEqual((p_end["status"], p_end["stage"], p_end["solver"]), ("solved", "dataset", "@dave"))
+            self.assertEqual(p_end["points"], expected_prop_mid)
+            self.assertEqual(p_end["solver_points"], expected_prop_mid)
+            self.assertEqual(len(p_end["speedup_records"]), 2)
+            self.assertEqual(board(snap_end["proposers"]), {"@alice": expected_prop_mid, "@frank": expected_prop_mid})
+            self.assertEqual(board(snap_end["solvers"]), {"@dave": expected_rem_mid, "@carol": expected_carol})
+            self.assertEqual(
+                board(snap_end["models"]),
+                {"claude-opus-4-6 (high)": expected_rem_mid, "gpt-6.2-astra (xhigh)": expected_carol},
+            )
+            self.assertIn("Stanford University", snap_end["institutions"])
+            self.assertIn("ETH Zurich", snap_end["institutions"])
+
+            # Historical `--as-of` time-travel back to Day 8 reconstructs @carol's open partial state from git history!
+            snap_back = load_arena_snapshot(repo.root, as_of="2026-03-09T00:00:00Z")
+            p_back = by_id(snap_back, "spd-relay")
+            self.assertEqual(p_back["status"], "open")
+            self.assertEqual(board(snap_back["solvers"]), {"@carol": expected_carol})
+
+            # Once 100% closed, further `solution.py` modifications are rejected!
+            ok_after, _ = verify_optimize_closing_static(
+                repo.root, "spd-relay", "solution.py", dave_full, "erin", status="modified"
+            )
+            self.assertFalse(ok_after)
 
 
 if __name__ == "__main__":

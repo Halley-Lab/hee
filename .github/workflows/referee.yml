@@ -26,8 +26,15 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: hee review --base "origin/$BASE_REF" --author "$AUTHOR"
+        run: hee review --base "origin/$BASE_REF" --author "$AUTHOR" --json referee-verdict.json
       - name: Validate every problem and closing file
         run: hee check
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+      - name: Upload referee verdict for Triage
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: referee-verdict
+          path: referee-verdict.json
+          retention-days: 14

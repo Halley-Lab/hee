@@ -386,7 +386,17 @@ def validate_record(
     return {"problem_id": rec.id, "format": "draft", "domain": "draft", "proposer": rec.proposer, "tag": rec.tag}
 
 
-def read_closer(rec: Record, path: Path, run_lean: bool = False, run_bench: bool = True) -> Dict[str, Any]:
+def read_closer(
+    rec: Record,
+    path: Path,
+    run_lean: bool = False,
+    run_bench: bool = True,
+    *,
+    allow_partial: bool = True,
+    incumbent_source: Optional[str] = None,
+    min_partial_speedup: float = 1.5,
+    min_record_improvement: float = 1.25,
+) -> Dict[str, Any]:
     """Validate a closing file (`proof.lean`, `disproof.lean`, `counterexample.json`, `witness.json`, `solution.py`)."""
     if rec.is_draft:
         raise ValueError(
@@ -398,7 +408,15 @@ def read_closer(rec: Record, path: Path, run_lean: bool = False, run_bench: bool
         raise ValueError(f"{path.name}: {rec.id} ({rec.fmt}) can only be closed by {names}.")
     if path.name == SOLUTION_FILE:
         assert rec.opt is not None
-        return read_optimize_closer(rec.opt, path, run_bench=run_bench)
+        return read_optimize_closer(
+            rec.opt,
+            path,
+            run_bench=run_bench,
+            allow_partial=allow_partial,
+            incumbent_source=incumbent_source,
+            min_partial_speedup=min_partial_speedup,
+            min_record_improvement=min_record_improvement,
+        )
     outcome = allowed[path.name]
     info: Dict[str, Any] = {"outcome": outcome, "machine": True, "path": path, "kind": path.name}
     if path.suffix == ".json":

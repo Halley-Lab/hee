@@ -63,7 +63,11 @@ Prose proofs are not accepted. A closing file merges once it is verified against
   20 points or more also need a `method` description.
 - **Optimization** (`solution.py`): benchmarked in an isolated single-threaded subprocess against `task.py` and
   `baseline.py` from `main` across public and holdout seeds (interleaved rounds for `speedup`, holdout mean for
-  `minimize` / `maximize`).
+  `minimize` / `maximize`). On `MODE = "speedup"`, any verified `solution.py` achieving effective speedup `>= 1.5x`
+  (overall and across every `TIMING_GROUPS` bucket) merges automatically with logarithmic partial credit
+  `ln(S_eff) / ln(TARGET)` stamped into the squash-merge commit by `Triage`; while progress is `< 100%`, subsequent pull
+  requests may update `problems/<id>/solution.py` if they beat the incumbent head-to-head by `>= 1.25x` in 3-way
+  interleaved rounds (or reach `>= TARGET` to close the problem at `100%`).
 - **True Python claims.** A `forall` claim in `problem.py` can only be refuted by a counterexample. To make it
   provable, anyone may add `problem.lean` to the folder, a Lean restatement of the same claim; a maintainer checks
   that it is faithful before it merges. After that, `proof.lean` or `disproof.lean` closes the problem as well.
