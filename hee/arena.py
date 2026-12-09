@@ -217,6 +217,13 @@ def _match_speedup_override(
     return matched
 
 
+# Explicit staged benchmark lineage, not a naming convention: the successor's
+# timed baseline is the predecessor's accepted champion (#47, #51).
+SPEEDUP_SUCCESSORS = {
+    "near-coincident-sinkhorn-divergence": "near-coincident-sinkhorn-divergence-v2",
+}
+
+
 def problem_speedup_state(
     repo_root: Path,
     rec: Record,
@@ -329,9 +336,20 @@ def problem_speedup_state(
         prev_spd = eff_spd
         prev_dbl = cur_dbl
 
+    successor = SPEEDUP_SUCCESSORS.get(rec.id)
+    superseded = False
+    if successor and milestones and not self_closed:
+        additions = added_commits(repo_root, rev=rev)
+        successor_files = (
+            additions.get(f"problems/{successor}/{TASK_FILE}"),
+            additions.get(f"problems/{successor}/{BASELINE_FILE}"),
+        )
+        superseded = all(entry and entry[0] <= now_dt for entry in successor_files)
+
     return {
         "milestones": milestones,
-        "closed": bool(self_closed),
+        "closed": self_closed or superseded,
+        "successor": successor if superseded else None,
         "has_explicit_record": has_explicit,
         "best_speedup": milestones[-1]["effective_speedup"] if milestones else 0.0,
         "best_pooled_speedup": milestones[-1]["pooled_speedup"] if milestones else 0.0,
@@ -705,6 +723,17 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                         solver_pairs=[[h, m] for h, m in c_pairs],
                         method=lmeta.get("method", ""),
                     )
+                    if sp_state["successor"]:
+                        end = last_end
+                        item.pop("next_target_speedup", None)
+                        item.pop("partial_closing_path", None)
+                        item.update(
+                            status="solved",
+                            closed_at=format_iso(end),
+                            closing_path=crel,
+                            closing_kind=SOLUTION_FILE,
+                            speedup_successor=sp_state["successor"],
+                        )
         elif closers:
             closer = closers[0]
             info = read_closer(rec, closer, run_lean=run_lean, run_bench=False)
