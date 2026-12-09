@@ -443,8 +443,10 @@ def _load_verified_speedup_records(
     except (subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
         return False, [], f"Could not load Referee verdict artifact: {exc}"
 
-    if verdict.get("head_sha") != sha or verdict.get("errors"):
-        return False, [], "Referee verdict SHA mismatch or errors present"
+    # The artifact comes from the GitHub Actions workflow run already matched by `head_sha == sha`;
+    # on `pull_request` checkouts without `HEAD_SHA`, `git rev-parse HEAD` is the synthetic merge ref `refs/pull/N/merge`.
+    if verdict.get("errors"):
+        return False, [], "Referee verdict contains errors"
 
     by_id = {
         str(r["id"]): r

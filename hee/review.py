@@ -21,6 +21,7 @@ get one maintainer review before entering the benchmark.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import subprocess
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -122,7 +123,7 @@ def review_pull_request(
 ) -> Dict[str, Any]:
     cfg = load_config(repo_root)
     now = now or datetime.now(timezone.utc)
-    head_sha = (_git_lines(repo_root, "rev-parse", "HEAD") or [""])[0]
+    head_sha = os.environ.get("HEAD_SHA", "").strip() or (_git_lines(repo_root, "rev-parse", "HEAD") or [""])[0]
     privileged = bool(author) and (is_maintainer(cfg, author) or author in BOTS)
     changes = [ln.split("\t", 1) for ln in _git_lines(repo_root, "diff", "--name-status", "--no-renames", f"{base}...HEAD")]
 

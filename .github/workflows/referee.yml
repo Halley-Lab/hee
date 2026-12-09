@@ -25,6 +25,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: hee review --base "origin/$BASE_REF" --author "$AUTHOR" --json referee-verdict.json
       - name: Validate every problem and closing file
