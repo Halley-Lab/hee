@@ -593,7 +593,8 @@ const isDraft = (p) => p.status === "draft" && !p.void;
 const tabOf = (p) => p.historical ? "archive" : p.void ? "closed" : isDraft(p) ? "draft" : isOpen(p) ? "open" : "closed";
 const hoursOpen = (p) => (p.status === "open" && p.opened_at) ? Math.max(p.hours, (Date.now() - Date.parse(p.opened_at)) / 36e5) : p.hours;
 const classic = (p) => p.tag === "classic" && !p.historical;
-const stageOf = (p) => p.stage || ((isOpen(p) && !classic(p) && !p.historical && hoursOpen(p) >= S.benchmark_days * 24) ? "candidate" : "");
+const candidateDelay = (p) => isOpen(p) && p.candidate_at ? (Date.parse(p.candidate_at) - Date.now()) / 36e5 : Infinity;
+const stageOf = (p) => p.stage || (candidateDelay(p) <= 0 ? "candidate" : "");
 const inBench = (p) => ["benchmark", "dataset"].includes(stageOf(p));
 const shared = (p) => Boolean(p.formalizer && p.proposer && p.formalizer.toLowerCase() !== p.proposer.toLowerCase());
 const STEPS = S.point_steps.map((s) => Array.isArray(s) ? s : [s, s]).sort((a, b) => a[0] - b[0]);  // [day, points]
@@ -666,8 +667,8 @@ function statusCell(p) {
     const champ = (isSpeedup(p) && p.best_speedup)
       ? `<div class="rounds"><span class="chip line">best ${fmt(p.best_speedup)}×</span> · ${ghLink(p.solver)}</div>` : "";
     const r = p.rounds > 0 ? `<div class="rounds">survived ${p.rounds} round${p.rounds === 1 ? "" : "s"}</div>` : "";
-    const left = (!classic(p) && !st) ? Math.max(0, S.benchmark_days * 24 - hoursOpen(p)) : 0;
-    const soon = left > 0 ? `<div class="rounds">candidate in ${dur(left)}</div>` : "";
+    const left = !st ? candidateDelay(p) : Infinity;
+    const soon = Number.isFinite(left) && left > 0 ? `<div class="rounds">candidate in ${dur(left)}</div>` : "";
     return `${stage}<span class="sub nowrap">open${classic(p) ? "" : " " + dur(hoursOpen(p))}</span>${champ}${soon}${r}`;
   }
   const sb = formatPairsHtml(p.solver_pairs, p.solver_badge, false);
@@ -907,7 +908,7 @@ function emptyState() {
   if (state.tab === "open") {
     if (state.tag === "classic") return `<div class="empty"><strong>No open classic problems</strong>Formalize a classic draft or add one in Lean.<br><a class="link" href="#contribute">Contribute →</a></div>`;
     if (state.tag === "benchmark") return `<div class="empty"><strong>No benchmark problems yet</strong>An original problem qualifies for review after ${S.benchmark_days} days open. A maintainer decides whether to accept it.</div>`;
-    if (state.tag === "candidate") return `<div class="empty"><strong>No candidates right now</strong>Formalized original problems become candidates after ${S.benchmark_days} days open.</div>`;
+    if (state.tag === "candidate") return `<div class="empty"><strong>No candidates right now</strong>Formalized original problems become candidates after ${S.benchmark_days} days open. Speedup tasks must also be below 10× effective speedup.</div>`;
     return `<div class="empty"><strong>No open original problems yet. The board is yours.</strong>Propose or formalize the first one; it earns a point a day for 5 days, then 10, 20, 30 and 50 at days 10, 20, 30 and 50.<br><a class="link" href="#contribute">Propose a problem →</a></div>`;
   }
   if (state.tab === "draft") return `<div class="empty"><strong>No unformalized drafts</strong>Drop a problem idea as <code>README.md</code>, or formalize an open draft.</div>`;
@@ -1354,7 +1355,7 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         f"  Canonical slugs live in {REPO_URL}/blob/main/hee/registry.json. Bare family names and legacy single-string `agent` values are rejected by `hee review`.",
         "- leaderboards: People, AI models, and Harnesses are tracked separately in `problems.json` (`schema: 2`).",
         "- difficulty tier: " + ", ".join(f"{i + 1} from day {_num(d)}" for i, (d, _) in enumerate(steps)) + " (how long it survived).",
-        f"- after {_num(scoring['benchmark_days'])} days open a formalized original problem qualifies for maintainer review.",
+        f"- after {_num(scoring['benchmark_days'])} days open a formalized original problem qualifies for maintainer review; speedup tasks also need to be below 10× effective speedup.",
         "  Accepted problems enter the benchmark while open or the dataset once solved. Each person may add at most 10 new problems in any 7 days.",
         "- classic (known open problems, once formalized): solving earns "
         + ", ".join(f"level {k}: {_num(v)}" for k, v in sorted(cp.items())) + "; adding or formalizing earns 0.",
