@@ -37,7 +37,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from hee.registry import ATTRIBUTION_FIELDS, IDENTITY_FIELDS, attribution_fields, check_attribution, clean_affiliation
-from hee.sandbox import check_handle
+from hee.sandbox import check_handle, check_problem_id
 
 TASK_FILE = "task.py"
 BASELINE_FILE = "baseline.py"
@@ -156,6 +156,7 @@ class OptimizeSpec:
     time_limit_s: float
     runtime: str
     historical: bool
+    supersedes: str = ""
     has_target: bool = False
     timing_groups: Tuple[str, ...] = ()
     harness: str = ""
@@ -186,7 +187,7 @@ def _const_map(tree: ast.Module) -> Dict[str, Any]:
         try:
             out[name] = ast.literal_eval(node.value)
         except (ValueError, TypeError, SyntaxError) as exc:
-            if name in ATTRIBUTION_CONSTANTS or name == "AFFILIATION":
+            if name in ATTRIBUTION_CONSTANTS or name in ("AFFILIATION", "SUPERSEDES"):
                 raise ValueError(f"{name} must be a literal constant.") from exc
     return out
 
@@ -290,6 +291,12 @@ def load_optimize_spec(
     if mode not in MODES:
         raise ValueError(f"{problem_id}/{TASK_FILE}: set `MODE` to one of {MODES}, got {mode!r}.")
 
+    predecessor = task_consts.get("SUPERSEDES", "")
+    if "SUPERSEDES" in task_consts:
+        if mode != "speedup" or not isinstance(predecessor, str) or predecessor == problem_id:
+            raise ValueError(f"{problem_id}: SUPERSEDES must identify a different speedup problem.")
+        check_problem_id(predecessor)
+
     req_task = ("generate", "verify") if mode == "speedup" else ("generate", "verify", "score")
     timing_groups: Tuple[str, ...] = ()
     group_declarations = [
@@ -367,6 +374,7 @@ def load_optimize_spec(
         time_limit_s=time_limit_s,
         runtime=runtime_norm,
         historical=historical,
+        supersedes=predecessor,
         has_target=has_target,
         timing_groups=timing_groups,
         harness=harness,

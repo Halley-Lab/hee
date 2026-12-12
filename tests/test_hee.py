@@ -585,7 +585,7 @@ class RepositoryTests(unittest.TestCase):
         followup = {"id": first_id + "-v2", "status": "open", "baseline_path": "baseline.py", "target": None, "proposer": "@a"}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            winner = (REPO_ROOT / "problems" / first_id / "solution.py").read_bytes()
+            winner = (REPO_ROOT / "problems" / followup["id"] / "baseline.py").read_bytes()
             (root / "solution.py").write_bytes(winner)
             (root / "baseline.py").write_bytes(winner)
             case = _sinkhorn_case(root, [first, followup])
@@ -2844,6 +2844,63 @@ def solve(inp):
             self.assertGreater(res_champ2["improvement_over_incumbent"], 2.0)
             self.assertGreater(res_champ2["delta_doublings"], 1.0)
 
+    def test_speedup_successor_freezes_only_the_linked_round(self) -> None:
+        from hee.arena import speedup_closures
+        from hee.triage import _round_conflict, verify_optimize_closing_static
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = GitRepo(Path(tmp))
+            repo.add_problem("first-round", OPT_MIN_README, "task.py", OPT_SPEED_TASK)
+            repo.write("problems/first-round/baseline.py", OPT_SPEED_BASE)
+            repo.commit("open", "2026-03-01T00:00:00Z")
+            repo.write("problems/first-round/solution.py", OPT_SPEED_FAST)
+            repo.commit('win\n\nHEE-Speedup-Record: {"id":"first-round","effective_speedup":4}', "2026-03-02T00:00:00Z")
+            repo.add_problem("next-round", OPT_MIN_README)
+            repo.commit("draft", "2026-03-03T00:00:00Z")
+            self.assertEqual(speedup_closures(repo.root), {})
+            repo.git("checkout", "-q", "-b", "transition")
+            repo.write("problems/next-round/task.py", OPT_SPEED_TASK)
+            repo.write("problems/next-round/baseline.py", OPT_SPEED_FAST)
+            repo.commit("missing link", "2026-03-04T00:00:00Z")
+            self.assertIn("Declare SUPERSEDES", str(review_pull_request(repo.root, "main")["errors"]))
+            repo.write("problems/next-round/task.py", OPT_SPEED_TASK + '\nSUPERSEDES = "first-round"\n')
+            repo.write("problems/next-round/baseline.py", OPT_SPEED_BASE)
+            repo.commit("wrong baseline", "2026-03-05T00:00:00Z")
+            self.assertIn("current champion", str(review_pull_request(repo.root, "main")["errors"]))
+            # Squash the valid final files onto main to model a real admission.
+            repo.write("problems/next-round/baseline.py", OPT_SPEED_FAST)
+            repo.commit("fix", "2026-03-06T00:00:00Z")
+            with mock.patch("hee.review._review_formalization") as formal:
+                self.assertEqual(review_pull_request(repo.root, "main")["errors"], [])
+                formal.assert_called_once()
+            repo.git("checkout", "-q", "main")
+            files = [{"filename": "problems/next-round/task.py", "status": "added"}]
+            task = OPT_SPEED_TASK + '\nSUPERSEDES = "first-round"\n'
+            with mock.patch("hee.triage._fetch", side_effect=[task, OPT_SPEED_BASE]):
+                self.assertIn("Champion changed", _round_conflict(repo.root, "o/r", "sha", files))
+            with mock.patch("hee.triage._fetch", side_effect=[task, OPT_SPEED_FAST]):
+                self.assertEqual(_round_conflict(repo.root, "o/r", "sha", files), "")
+            repo.git("merge", "-q", "--squash", "transition")
+            repo.commit("start next round", "2026-03-07T00:00:00Z")
+            before = by_id(load_arena_snapshot(repo.root, as_of="2026-03-06T00:00:00Z"), "first-round")
+            after = by_id(load_arena_snapshot(repo.root, as_of="2026-03-08T00:00:00Z"), "first-round")
+            self.assertEqual((before["status"], after["status"]), ("open", "solved"))
+            self.assertEqual(after["speedup_successor"], "next-round")
+            self.assertEqual(before["solver_points"], after["solver_points"])
+            self.assertNotIn("next_target_speedup", after)
+            ok, reason = verify_optimize_closing_static(repo.root, "first-round", "solution.py",
+                                                       OPT_SPEED_FAST, "carol", status="modified")
+            self.assertFalse(ok)
+            self.assertIn("closed", reason)
+            repo.write("maintainers/decisions.json", json.dumps([
+                {"id": "next-round", "action": "void", "date": "2026-03-09T00:00:00Z", "reason": "invalid task"}
+            ]))
+            repo.commit("void next round", "2026-03-09T00:00:00Z")
+            self.assertEqual(speedup_closures(repo.root), {"next-round": ""})
+            ok, reason = verify_optimize_closing_static(repo.root, "next-round", "solution.py", OPT_SPEED_FAST, "carol")
+            self.assertFalse(ok)
+            self.assertIn("closed", reason)
+
     def test_king_of_the_hill_speedup_lifecycle_review_triage_scoring_time_travel_and_site(self) -> None:
         from hee.site import build_static_site
         from hee.triage import triage as run_triage, verify_optimize_closing_static
@@ -2966,6 +3023,15 @@ def solve(inp):
             repo.write("problems/spd-relay/solution.py", carol_champ1)
             repo.commit(f"{subj_1}\n\n{body_1}", when="2026-03-05T00:00:00Z")
 
+            # A weaker baseline changes solver credit and candidate eligibility, never first-record proposer credit.
+            for speed, stage in [(2, "candidate"), (9.999, "candidate"), (10, ""), (16, "")]:
+                overrides = [{"id": "spd-relay", "effective_speedup": speed}]
+                with mock.patch("hee.arena.load_speedup_overrides", return_value=overrides):
+                    early = by_id(load_arena_snapshot(repo.root, as_of="2026-03-05T12:00:00Z"), "spd-relay")
+                    self.assertEqual("candidate_at" in early, speed < 10)
+                    later = by_id(load_arena_snapshot(repo.root, as_of="2026-03-07T00:00:00Z"), "spd-relay")
+                    self.assertEqual((later["stage"], later["points"], later["status"]), (stage, 1, "open"))
+
             # Accept into benchmark on Day 6, plus a metadata-only attribution backfill commit on Day 7 (no trailer!):
             repo.write(
                 "maintainers/decisions.json",
@@ -2978,12 +3044,12 @@ def solve(inp):
 
             snap_mid = load_arena_snapshot(repo.root, as_of="2026-03-11T00:00:00Z")
             p_mid = by_id(snap_mid, "spd-relay")
-            # At 4.0x (2 doublings): Carol earns 2 * 2 = 4 pts; Alice & Frank earn 1 + 2 = 3 co-discovery pts (NOT 10!)
+            # First-record credit is independent of the proposed baseline.
             self.assertEqual((p_mid["status"], p_mid["stage"]), ("open", "benchmark"))
             self.assertEqual((p_mid["best_speedup"], p_mid["doublings"], p_mid["next_target_speedup"]), (4.0, 2.0, 6.0))
             self.assertEqual(len(p_mid["speedup_records"]), 1)
-            self.assertEqual((p_mid["points"], p_mid["solver_points"]), (3, 4))
-            self.assertEqual(board(snap_mid["proposers"]), {"@alice": 3, "@frank": 3})
+            self.assertEqual((p_mid["points"], p_mid["solver_points"]), (1, 4))
+            self.assertEqual(board(snap_mid["proposers"]), {"@alice": 1, "@frank": 1})
             self.assertEqual(board(snap_mid["solvers"]), {"@carol": 4})
             self.assertEqual(board(snap_mid["models"]), {"gpt-6.2-astra (xhigh)": 4})
 
@@ -3017,12 +3083,13 @@ def solve(inp):
             self.assertTrue(ok_mod, msg_mod)
 
             # Triage rejects a < 1.5x gain artifact (`5.0 / 4.0 = 1.25x < 1.5x`) even if > 4.0x
+            digest = v2["speedup_records"][0]["incumbent_sha256"]
             verdict_art_sub = {
                 "schema": 1,
                 "head_sha": sha_pr2,
                 "errors": [],
                 "speedup_records": [
-                    {"id": "spd-relay", "outcome": "record", "effective_speedup": 5.0, "pooled_speedup": 5.0, "improvement_over_incumbent": 1.25}
+                    {"id": "spd-relay", "outcome": "record", "effective_speedup": 5.0, "pooled_speedup": 5.0, "incumbent_sha256": digest, "incumbent_speedup": 4.0, "improvement_over_incumbent": 1.25}
                 ],
             }
             pr2_obj = {
@@ -3073,31 +3140,44 @@ def solve(inp):
                         "pooled_speedup": 32.0,
                         "doublings": 5.0,
                         "incumbent_speedup": 4.0,
+                        "incumbent_sha256": digest,
                         "improvement_over_incumbent": 8.0,
                     }
                 ],
             }
-            with mock.patch("hee.triage.gh_json", side_effect=[pr2_obj, checks_ok, wf_runs_2]), \
-                    mock.patch("hee.triage._fetch", return_value=dave_champ2), \
-                    mock.patch("hee.triage._apply_labels"), \
-                    mock.patch("hee.triage.gh", side_effect=make_gh_2(verdict_art_2)):
-                tres2 = run_triage(repo.root, "o/r", 102, publish_gate=True)
+            def run_verdict(**changes):
+                record = dict(verdict_art_2["speedup_records"][0], **changes)
+                verdict = dict(verdict_art_2, speedup_records=[record])
+                with mock.patch("hee.triage.gh_json", side_effect=[pr2_obj, checks_ok, wf_runs_2]), \
+                        mock.patch("hee.triage._fetch", return_value=dave_champ2), \
+                        mock.patch("hee.triage._apply_labels"), \
+                        mock.patch("hee.triage.gh", side_effect=make_gh_2(verdict)):
+                    return run_triage(repo.root, "o/r", 102, publish_gate=True)
+
+            self.assertFalse(run_verdict(incumbent_sha256="stale")["merged"])
+            self.assertFalse(run_verdict(improvement_over_incumbent=9.0)["merged"])
+            self.assertFalse(run_verdict(improvement_over_incumbent=None)["merged"])
+            # 3.2x is below the earlier runner's 4x. The same-run 2x win still counts.
+            self.assertTrue(run_verdict(effective_speedup=3.2, pooled_speedup=3.2, incumbent_speedup=1.6,
+                                        improvement_over_incumbent=2.0)["merged"])
+            merge_calls_2.clear()
+            tres2 = run_verdict()
             self.assertTrue(tres2["merged"], tres2)
             body_2 = merge_calls_2[0][merge_calls_2[0].index("--body") + 1]
 
             repo.write("problems/spd-relay/solution.py", dave_champ2)
             repo.commit(f"Beat spd-relay champion (#102)\n\n{body_2}", when="2026-03-11T02:00:00Z")
 
-            # Final snapshot at Day 25: problem STAYS OPEN for >= 48x challengers!
+            # Final snapshot at Day 25: the 48x estimate assumes identical conditions.
             # Carol keeps 4 pts (2 doublings), Dave earns 2 * log2(32/4) = 6 pts (total 10 solver pts),
-            # Alice & Frank earn min(5, 1 + 5) = 5 co-discovery pts (capped at 5.0!).
+            # Alice & Frank earn 1 + log2(8) = 4 points each.
             snap_end = load_arena_snapshot(repo.root, as_of="2026-03-26T00:00:00Z")
             p_end = by_id(snap_end, "spd-relay")
             self.assertEqual((p_end["status"], p_end["stage"], p_end["solver"]), ("open", "benchmark", "@dave"))
             self.assertEqual((p_end["best_speedup"], p_end["doublings"], p_end["next_target_speedup"]), (32.0, 5.0, 48.0))
-            self.assertEqual((p_end["points"], p_end["solver_points"]), (5, 10))
+            self.assertEqual((p_end["points"], p_end["solver_points"]), (4, 10))
             self.assertEqual(len(p_end["speedup_records"]), 2)
-            self.assertEqual(board(snap_end["proposers"]), {"@alice": 5, "@frank": 5})
+            self.assertEqual(board(snap_end["proposers"]), {"@alice": 4, "@frank": 4})
             self.assertEqual(board(snap_end["solvers"]), {"@dave": 6, "@carol": 4})
             self.assertEqual(
                 board(snap_end["models"]),
@@ -3106,16 +3186,25 @@ def solve(inp):
             self.assertIn("Stanford University", snap_end["institutions"])
             self.assertIn("ETH Zurich", snap_end["institutions"])
 
+            for effective, incumbent, gain, points in [(3.2, 1.6, 2, 2), (52.51, 34.439, 1.525, 1.22)]:
+                adjustment = [{"id": "spd-relay", "effective_speedup": effective, "incumbent_speedup": incumbent,
+                               "improvement_over_incumbent": gain}]
+                with mock.patch("hee.arena.load_speedup_overrides", return_value=adjustment):
+                    replay = by_id(load_arena_snapshot(repo.root), "spd-relay")
+                    record = replay["speedup_records"][-1]
+                    self.assertEqual((replay["best_speedup"], record["gain"], record["points"]), (effective, gain, points))
+                    self.assertEqual(replay["stage"], "benchmark")
+
             # Further `solution.py` modifications remain eligible for static triage checks!
             ok_after, _ = verify_optimize_closing_static(
                 repo.root, "spd-relay", "solution.py", dave_champ2.replace("@dave", "@erin"), "erin", status="modified"
             )
             self.assertTrue(ok_after)
 
-            # Historical `--as-of` time-travel back to Day 8 reconstructs @carol's 4x record (4 pts) and 3 proposer pts!
+            # Historical `--as-of` time-travel back to Day 8 reconstructs @carol's 4x record (4 pts) and 1 proposer point.
             snap_back = load_arena_snapshot(repo.root, as_of="2026-03-09T00:00:00Z")
             p_back = by_id(snap_back, "spd-relay")
-            self.assertEqual((p_back["status"], p_back["best_speedup"], p_back["points"]), ("open", 4.0, 3))
+            self.assertEqual((p_back["status"], p_back["best_speedup"], p_back["points"]), ("open", 4.0, 1))
             self.assertEqual(board(snap_back["solvers"]), {"@carol": 4})
 
 

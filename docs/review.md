@@ -73,7 +73,13 @@ Prose proofs are not accepted. A closing file merges once it is verified against
   (overall and across every `TIMING_GROUPS` bucket) merges automatically as the current champion with `+2.0 * log2(S)`
   solver points stamped into the squash-merge commit by `Triage`; the benchmark remains open so subsequent pull requests
   may replace `problems/<id>/solution.py` whenever they beat the current champion by `>= 1.5x` in 3-way interleaved
-  rounds (earning `+2.0 * log2(S_new / S_old)` points).
+  rounds (earning `2 * log2(same-run gain)` points). The verdict pins the incumbent source hash.
+  Rerun CI against current main if it changes. Withdrawn and superseded rounds cannot accept records.
+- **Successor rounds.** Check that `SUPERSEDES` names the open speedup round being extended, its current
+  champion is copied unchanged into the new baseline, and the new task advances the same challenge.
+  The two speedup approvals also authorize freezing the previous round. For every speedup task, compare the
+  reference implementation with a competitive alternative under the same accuracy, dependencies, hardware and
+  thread constraints. Request a stronger baseline if straightforward improvements were left out.
 - **True Python claims.** A `forall` claim in `problem.py` can only be refuted by a counterexample. To make it
   provable, anyone may add `problem.lean` to the folder, a Lean restatement of the same claim; a maintainer checks
   that it is faithful before it merges. After that, `proof.lean` or `disproof.lean` closes the problem as well.

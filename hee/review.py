@@ -21,13 +21,14 @@ get one maintainer review before entering the benchmark.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import os
 from pathlib import Path
 import subprocess
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from hee import lean
-from hee.arena import load_arena_snapshot, problem_speedup_state, recent_proposals
+from hee.arena import load_arena_snapshot, problem_speedup_state, recent_proposals, speedup_closures
 from hee.config import is_maintainer, load_config
 from hee.formats import (
     ALL_FORMAL_FILES,
@@ -117,8 +118,6 @@ def _base_open_partial_speedup(
     if not inc_src:
         return None
     return {
-        "doublings": sp["doublings"],
-        "best_speedup": sp["best_speedup"],
         "incumbent_source": inc_src,
     }
 
@@ -218,11 +217,36 @@ def review_pull_request(
     if new_folders and not privileged:
         _check_weekly_limit(repo_root, base, new_folders, records, cfg, now, errors)
 
+    closed_rounds = speedup_closures(repo_root, base, now) if by_folder else {}
+    linked = set()
     for pid, added_names in sorted(by_folder.items()):
         pdir = repo_root / "problems" / pid
         prior = base_by_id.get(pid, set())
         added_set = set(added_names)
         try:
+            if SOLUTION_FILE in added_set and pid in closed_rounds:
+                raise ValueError(f"{pid} is already closed.")
+            rec = records.get(pid)
+            if TASK_FILE in added_set and rec and rec.opt and rec.opt.mode == "speedup":
+                previous = rec.opt.supersedes
+                source = rec.opt.baseline_path.read_text(encoding="utf-8")
+                if previous:
+                    parent = records.get(previous)
+                    if (not parent or not parent.opt or parent.opt.mode != "speedup" or previous in by_folder
+                            or previous in linked or previous in closed_rounds
+                            or problem_speedup_state(repo_root, parent, rev=base, closures=closed_rounds)["closed"]):
+                        raise ValueError("SUPERSEDES requires one open, unchanged speedup predecessor on main.")
+                    if source != git_file_at(repo_root, base, f"problems/{previous}/{SOLUTION_FILE}"):
+                        raise ValueError("SUPERSEDES requires the current champion as baseline.py.")
+                    linked.add(previous)
+                    notes.append(f"{pid} retires {previous}. Verify the round transition before approving.")
+                else:
+                    for other in records.values():
+                        if other.id == pid or not other.opt or other.opt.mode != "speedup":
+                            continue
+                        champion = other.dir / SOLUTION_FILE
+                        if champion.is_file() and source == champion.read_text(encoding="utf-8"):
+                            raise ValueError(f"Reused champion of {other.id}. Declare SUPERSEDES in task.py.")
             if not prior:
                 _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, cfg, baseline_steps, run_lean, notes, needs)
             elif not (prior & set(ALL_FORMAL_FILES)) and added_set <= set(ALL_FORMAL_FILES):
@@ -465,13 +489,6 @@ def _review_closer(
         incumbent_source=partial_info["incumbent_source"] if partial_info is not None else None,
         speedup_step_ratio=step_ratio,
     )
-    if partial_info is not None and info.get("eval"):
-        ev_spd = float(info["eval"].get("effective_speedup", 0.0))
-        prev_spd = float(partial_info["best_speedup"])
-        if ev_spd <= prev_spd + 1e-6:
-            raise ValueError(
-                f"{pid}/{cname}: effective speedup {ev_spd:g}x does not advance the recorded champion ({prev_spd:g}x)."
-            )
     if not rec.historical:
         _, c_warns = check_attribution(info["raw_attribution"], f"{pid}/{cname}", strict=True)
         notes.extend(c_warns)
@@ -499,7 +516,8 @@ def _review_closer(
         }
         if ev.get("timing_groups"):
             srec["group_speedups"] = {g: v["speedup"] for g, v in ev["timing_groups"].items()}
-        if "incumbent_speedup" in ev:
+        if partial_info is not None and "incumbent_speedup" in ev:
+            srec["incumbent_sha256"] = hashlib.sha256(partial_info["incumbent_source"].encode()).hexdigest()
             srec["incumbent_speedup"] = ev["incumbent_speedup"]
             srec["improvement_over_incumbent"] = ev["improvement_over_incumbent"]
         speedup_records.append(srec)

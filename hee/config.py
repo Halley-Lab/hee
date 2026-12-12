@@ -25,8 +25,8 @@ DEFAULTS: Dict[str, Any] = {
     # Target-free King-of-the-Hill speedup scoring (`MODE = "speedup"`):
     # - Any verified `solution.py` beating `baseline.py` (or the current `main` champion `solution.py`) by at least
     #   `speedup_step_ratio` (1.5x) merges automatically and becomes the new champion.
-    # - Solvers earn `speedup_points_per_doubling * log2(S_j / S_{j-1})` (2.0 pts per 2x doubling, capped at 50 pts).
-    # - Proposers/formalizers earn co-discovery credit `min(speedup_proposer_cap, speedup_proposer_base + speedup_proposer_per_doubling * log2(S_best))`
+    # - Solvers earn `speedup_points_per_doubling * log2(same-run gain)` (2.0 pts per 2x doubling, capped at 50 pts).
+    # - Proposers/formalizers earn co-discovery credit `min(speedup_proposer_cap, speedup_proposer_base + speedup_proposer_per_doubling * subsequent_doublings)`
     #   once sped up (1-pt base floor when unchallenged), rewarding fertile benchmarks rather than impossible targets.
     "speedup_step_ratio": 1.5,
     "speedup_points_per_doubling": 2.0,
