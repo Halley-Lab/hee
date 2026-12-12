@@ -163,7 +163,7 @@ def is_scored_model(model: str) -> bool:
 
 
 def format_model_tier(model: str, effort: Optional[str]) -> str:
-    """Format a `(model, reasoning_effort)` slot for leaderboard ranking (`model (effort)` when a tier is set)."""
+    """Format a `(model, reasoning_effort)` slot for run details (`model (effort)` when a tier is set)."""
     e = (effort or "").strip().lower()
     if not model or not is_scored_model(model) or e in NON_TIER_EFFORTS:
         return model
@@ -202,6 +202,11 @@ class Attribution:
 
     @property
     def scored_pairs(self) -> List[Tuple[str, str]]:
+        """Keep canonical IDs for credit. Effort is a property of the run."""
+        return [] if self.human else list(self.pairs)
+
+    @property
+    def display_pairs(self) -> List[Tuple[str, str]]:
         if self.human:
             return []
         out: List[Tuple[str, str]] = []
@@ -220,18 +225,18 @@ class Attribution:
 
     @property
     def scored_models(self) -> List[str]:
-        return [tm for _, tm in self.scored_pairs if is_scored_model(tm)]
+        return list(dict.fromkeys(m for _, m in self.pairs if is_scored_model(m)))
 
     @property
     def scored_harnesses(self) -> List[str]:
-        return [h for h, _ in self.pairs if h]
+        return list(dict.fromkeys(h for h, _ in self.pairs if h))
 
     def display(self) -> str:
         if self.human:
             return "human"
-        if self.scored_pairs:
+        if self.display_pairs:
             parts = []
-            for h, m in self.scored_pairs:
+            for h, m in self.display_pairs:
                 if h and m:
                     parts.append(f"{h}/{m}")
                 elif h:
@@ -244,10 +249,10 @@ class Attribution:
     def badges(self) -> List[str]:
         if self.human:
             return ["human"]
-        if not self.scored_pairs:
+        if not self.display_pairs:
             return []
         out: List[str] = []
-        for h, m in self.scored_pairs:
+        for h, m in self.display_pairs:
             if h and m and h.lower() != m.lower():
                 out.append(f"{h}/{m}")
             else:

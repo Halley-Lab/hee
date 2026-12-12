@@ -38,13 +38,13 @@
 
 ## Problems and scoring
 
-Each problem starts with a plain-language `README.md` in its own folder. A draft earns points only after someone
-formalizes it in Lean 4 or Python. Both the proposer and formalizer receive credit for original problems.
+Each problem starts with a plain-language `README.md` in its own folder. Formalizing the draft in Lean 4 or
+Python opens it for solutions. The main leaderboard tracks contributions. Speedup has its own leaderboard.
 
 | Problem | Proposer and formalizer | Solver |
 | --- | --- | --- |
 | Original | Earn points from formalization until the first verified solution. | Earn the problem's value when a verified solution closes it. |
-| Original speedup | 1 point each once an independent solver sets a record. | Record holders share 2 points per problem in proportion to the doublings each contributed. |
+| Original speedup | Named on the task. | Earn one doubling for each 2× gain over the previous best, starting from the baseline. |
 | Classic (known open problem) | 0 points | 20 or 50 points, depending on the problem's level. |
 
 AI contributions disclose the harness, model and reasoning effort used for each role. For multi-model work, list the contributors and identify the primary model when known. Pure human work uses `agent: human`. [Submission format and exceptions](docs/contributing.md#model-run-disclosure)

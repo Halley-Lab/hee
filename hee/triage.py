@@ -29,8 +29,8 @@ import tempfile
 import time
 from typing import Any, Dict, List, Set, Tuple
 
-from hee.arena import parse_steps, problem_speedup_state, score_hours, speedup_closures
-from hee.config import is_maintainer, load_config, load_decisions
+from hee.arena import decision_participants, parse_steps, problem_speedup_state, score_hours, speedup_closures
+from hee.config import DECISION_ACTIONS, is_maintainer, load_config, load_decisions, load_speedup_overrides
 from hee.formats import (
     ALL_FORMAL_FILES,
     ALLOWED_PROBLEM_FILES,
@@ -75,8 +75,7 @@ def _open_problem_points(repo_root: Path, rec: Record, cfg: Dict[str, Any]) -> f
     if rec.tag != "original" or rec.historical or rec.formal_path is None:
         return 0.0
     if rec.opt is not None and rec.opt.mode == "speedup":
-        sp = problem_speedup_state(repo_root, rec, rev="HEAD")
-        return float(cfg["speedup_solver_pool"]) if sp["milestones"] and not sp["closed"] else 0.0
+        return 0.0
     now = datetime.now(timezone.utc).replace(microsecond=0)
     accepted = False
     for d in load_decisions(repo_root):
@@ -360,6 +359,16 @@ def _request_manual_reviewers(
     return selected
 
 
+def _review_states(reviews: List[Dict[str, Any]], allowed: Set[str]) -> Dict[str, Tuple[str, str]]:
+    decisions = {}
+    for review in sorted(reviews, key=lambda r: r["id"]):
+        login = (review.get("user") or {}).get("login", "").lower()
+        state = review["state"]
+        if login in allowed and state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            decisions[login] = (state, review.get("commit_id"))
+    return decisions
+
+
 def _manual_approval_status(
     pr: Dict[str, Any],
     reviews: List[Dict[str, Any]],
@@ -369,12 +378,7 @@ def _manual_approval_status(
     ordered = [name.lstrip("@").lower() for name in maintainers if name.strip()]
     author = pr["user"]["login"].lower()
     allowed = set(ordered) - {author}
-    decisions = {}
-    for review in sorted(reviews, key=lambda r: r["id"]):
-        login = (review.get("user") or {}).get("login", "").lower()
-        state = review["state"]
-        if login in allowed and state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
-            decisions[login] = (state, review.get("commit_id"))
+    decisions = _review_states(reviews, allowed)
     if any(state == "CHANGES_REQUESTED" for state, _ in decisions.values()):
         return False, "Changes requested on this revision"
     approvals = sum(item == ("APPROVED", pr["head"]["sha"]) for item in decisions.values())
@@ -408,6 +412,60 @@ def _approved_for_manual(
     required_approvals: int = 1,
 ) -> bool:
     return _manual_approval_status(pr, reviews, maintainers, required_approvals=required_approvals)[0]
+
+
+RULING_FILES = {"maintainers/decisions.json": "decisions", "maintainers/speedups.json": "records"}
+
+
+def _ruling_conflict(
+    root: Path, repo: str, pr: Dict[str, Any], files: List[Dict[str, Any]], reviews: List[Dict[str, Any]]
+) -> str:
+    """Check new rulings against trusted main and authenticated GitHub identities."""
+    author = pr["user"]["login"].lower()
+    sha = pr["head"]["sha"]
+    maintainers = {h.lstrip("@").lower() for h in load_config(root)["maintainers"]}
+    states = _review_states(reviews, maintainers - {author})
+    signed = {login for login in maintainers if login == author or states.get(login) == ("APPROVED", sha)}
+    for f in files:
+        path = f["filename"]
+        if f.get("previous_filename") in RULING_FILES or (path in RULING_FILES and f["status"] not in ("added", "modified")):
+            return "Keep the ruling history intact"
+        if path not in RULING_FILES:
+            continue
+        key = RULING_FILES[path]
+        old = load_decisions(root) if key == "decisions" else load_speedup_overrides(root)
+        try:
+            data = json.loads(_fetch(repo, path, sha))
+        except ValueError:
+            return f"Invalid JSON in {path}"
+        rows = data.get(key) if isinstance(data, dict) else data
+        if not isinstance(rows, list) or rows[:len(old)] != old:
+            return "Append rulings after the existing history on main"
+        for row in rows[len(old):]:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not ID_RE.fullmatch(row["id"]):
+                return "Invalid ruling"
+            pid = row["id"]
+            if key == "decisions" and row.get("action") not in DECISION_ACTIONS:
+                return "Invalid ruling action"
+            if not (root / "problems" / pid / README_FILE).is_file():
+                return "Decisions must refer to an existing problem on main"
+            rec = load_record(root / "problems" / pid)
+            if key == "records":
+                measured = row.get("effective_speedup", row.get("speedup"))
+                if (not rec.opt or rec.opt.mode != "speedup" or isinstance(measured, bool)
+                        or not isinstance(measured, (float, int)) or not math.isfinite(measured) or measured <= 1):
+                    return f"Invalid speedup measurement for {pid}"
+            participants = decision_participants(root, rec)
+            if any(entry["filename"].startswith(f"problems/{pid}/") for entry in files):
+                participants.add(author)
+            independent = signed - participants
+            # A void reporter may be any user. The ruling still needs a disinterested maintainer.
+            if key == "decisions" and row.get("action") == "void":
+                if not independent:
+                    return f"{pid} needs an independent maintainer to confirm the void"
+            elif str(row.get("reviewer", "")).lstrip("@").lower() not in independent:
+                return f"{pid} needs its independent reviewer to author or approve this revision"
+    return ""
 
 
 def _round_conflict(repo_root: Path, repo: str, sha: str, files: List[Dict[str, Any]]) -> str:
@@ -599,9 +657,10 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
         result["reason"] = "GitHub returned an incomplete file list; manual inspection required."
 
     roster = os.environ.get("HEE_PR_REVIEWERS", "").split()
+    has_ruling = any(f["filename"] in RULING_FILES or f.get("previous_filename") in RULING_FILES for f in files)
     if not eligible and roster:
         result["requested_reviewers"] = _request_manual_reviewers(
-            repo, pr, roster, required_approvals=required_approvals
+            repo, pr, roster, required_approvals=2 if has_ruling else required_approvals
         )
 
     checks_ok = _checks_passed(repo, sha, needs_lean) if complete else False
@@ -623,6 +682,10 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
             admitted, reason = _manual_approval_status(
                 pr, reviews, maintainers, required_approvals=required_approvals
             )
+            if admitted and has_ruling:
+                conflict = _ruling_conflict(repo_root, repo, pr, files, reviews)
+                if conflict:
+                    admitted, reason = False, conflict
             if admitted and labels.intersection({"speedup", "solution"}):
                 conflict = _round_conflict(repo_root, repo, sha, files)
                 if conflict:

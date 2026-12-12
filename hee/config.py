@@ -13,8 +13,8 @@ DEFAULTS: Dict[str, Any] = {
     "points_per_period": 0.5,
     "period_hours": 12,
     "point_steps": [5, 10, 20, 30, 50],
-    # Base floor: every formalized original problem starts with a 1-pt floor (`max(base_points, survival_points)`),
-    # credited to both proposers/formalizers and solvers; each person's (and each AI model's) cumulative base top-up
+    # Base floor: each ordinary original problem starts with a 1-pt floor (`max(base_points, survival_points)`),
+    # credited to both proposers/formalizers and solvers; each person's cumulative base top-up
     # (`max(0, base_points - survival_points)`) is capped at `base_points_cap` (5 pts) per role.
     "base_points": 1,
     "base_points_cap": 5,
@@ -25,12 +25,8 @@ DEFAULTS: Dict[str, Any] = {
     # Target-free King-of-the-Hill speedup scoring (`MODE = "speedup"`):
     # - Any verified `solution.py` beating `baseline.py` (or the current `main` champion `solution.py`) by at least
     #   `speedup_step_ratio` (1.5x) merges automatically and becomes the new champion.
-    # - All record holders share one solver pool in proportion to their same-run log2 gains.
-    # - One fixed credit for proposers/formalizers once there is an independent record.
-    #   Before that, only the ordinary capped base floor applies.
+    # - Each record earns log2(gain) on a separate board.
     "speedup_step_ratio": 1.5,
-    "speedup_solver_pool": 2.0,
-    "speedup_proposer_base": 1.0,
     # An original problem open this many days (tier 1) becomes a benchmark candidate (one maintainer review).
     "benchmark_days": 5,
     # New problem folders a person may add in any 7-day window (drafts included).

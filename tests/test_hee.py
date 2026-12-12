@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import math
 import json
 import os
 from pathlib import Path
@@ -607,7 +608,7 @@ class RepositoryTests(unittest.TestCase):
             index = build_static_site(REPO_ROOT, Path(out), as_of="2026-12-02T00:00:00Z")
             home = index.read_text(encoding="utf-8")
             self.assertIn('id="boardview"', home)
-            self.assertIn('BOARD_VIEWS = [["split", "Split"], ["overall", "Overall"]]', home)
+            self.assertIn('BOARD_VIEWS = [["split", "Split"], ["overall", "Overall"], ["speedup", "Speedup"]]', home)
             self.assertIn("combinedRanking(setters, solvers)", home)
             for page in ("index.html", "scoring.html", "review.html", "agents.html", "evaluation.html"):
                 doc_file = Path(out) / "docs" / page
@@ -826,6 +827,23 @@ class ScoringTests(unittest.TestCase):
             self.assertIn("IntMatrix", prompts["prob-0001"]["prompt"])
             self.assertNotIn("counterexample.json", [f.name for f in (out / "problems").rglob("*")])
 
+    def test_pass_at_k_requires_complete_coverage(self) -> None:
+        from hee.evaluation import _split_summary, pass_at_k
+
+        self.assertIsNone(pass_at_k(1, 1, 10))
+        self.assertIsNone(pass_at_k(1, 0, 5))
+        self.assertIsNone(pass_at_k(0, 0, 1))
+        self.assertIsNone(_split_summary([], [1], False)["pass@1"])
+        with self.assertRaises(ValueError):
+            pass_at_k(1, 1, 0)
+        items = [dict(n=1, c=1, answered=True, tier=0), dict(n=5, c=0, answered=True, tier=0)]
+        split = _split_summary(items, [1, 5, 10], False)
+        self.assertEqual(split["solve_rate"], 0.5)
+        self.assertEqual(split["pass@1"], 0.5)
+        self.assertIsNone(split["pass@5"])
+        self.assertIsNone(split["pass@10"])
+        self.assertEqual(split["pass_coverage"], {"1": 2, "5": 1, "10": 0})
+
     def test_eval_grades_answers_with_the_verifiers(self) -> None:
         from hee.evaluation import evaluate_release
 
@@ -856,7 +874,15 @@ class ScoringTests(unittest.TestCase):
                 results, summary = evaluate_release(out, answers, run_lean=True, ks=[1, 2], jobs=2)
             self.assertEqual(cc.call_count, 1)  # the linted-out answer is never compiled
             self.assertEqual(results[3]["verdict"], "valid")
-            self.assertTrue(summary["official"])
+            self.assertFalse(summary["official"])  # The benchmark split has only one attempt.
+            self.assertIsNone(summary["benchmark"]["pass@2"])
+            self.assertEqual(summary["benchmark"]["pass_coverage"], {"1": 1, "2": 0})
+            from hee.evaluation import format_summary
+            self.assertIn("pass@2 N/A (0/1 covered)", format_summary(summary, [1, 2]))
+            with mock.patch("hee.lean.lean_available", return_value=True), \
+                    mock.patch("hee.lean.compile_check", return_value={"axioms": []}):
+                _, complete = evaluate_release(out, answers, run_lean=True, splits=["dataset"], ks=[1, 2])
+            self.assertTrue(complete["official"])
             ds = summary["dataset"]
             self.assertEqual((ds["solved"], ds["solve_rate"]), (2, 1.0))
             self.assertEqual(ds["pass@1"], round((1 / 2 + 1 / 3) / 2, 4))  # 1 of 2 and 1 of 3 attempts valid
@@ -872,6 +898,7 @@ class ScoringTests(unittest.TestCase):
             with mock.patch("hee.lean.lean_available", return_value=True), \
                     mock.patch("hee.lean.compile_check", return_value={"axioms": []}):
                 _, summary = evaluate_release(out, answers, run_lean=True, splits=["dataset"])
+            self.assertFalse(summary["official"])
             self.assertEqual(summary["conflicts"][0]["id"], "prob-0003")
             self.assertNotIn("benchmark", summary)
 
@@ -1060,6 +1087,9 @@ class ReviewAndTriageTests(unittest.TestCase):
         self.repo.add_problem("prob-0003", HARD_README, "problem.py", HARD_PY.replace("2 * (k", "4 * (k"))
         self.repo.add_problem("prob-0004", HARD_README.replace("k >= 2", "k >= 3"))
         self.assertIn("limit 2", "\n".join(self.review(author="bob")["errors"]))
+        privileged = review_pull_request(self.repo.root, base="main", baseline_steps=1500, author="boss",
+                                         now=parse_iso("2026-03-02T00:00:00Z"))
+        self.assertIn("limit 2", "\n".join(privileged["errors"]))
         # A week later the window has moved on.
         later = review_pull_request(self.repo.root, base="main", baseline_steps=1500, author="bob",
                                     now=parse_iso("2026-03-09T00:00:00Z"))
@@ -2077,7 +2107,7 @@ class HardeningTests(unittest.TestCase):
             repo.commit("close 9..11 at 1h", when="2026-03-03T01:00:00Z")
 
             # At 4.5/5.0 bonus used, @bob closes fast-prob-12 (gets last 0.5 bonus), and @carol also uses `codex/gpt-5.5`
-            # on fast-prob-13 (@carol gets +1 from her own person cap, while `gpt-5.5` is now capped at 5.0 bonus).
+            # on fast-prob-13 (@carol gets +1 from her own person cap, even though Bob has reached his cap).
             repo.write(
                 "problems/fast-prob-12/proof.lean",
                 '/-\nsolver: "@bob"\nagent: "codex/gpt-5.5"\n-/\nimport Mathlib\ntheorem HEE.fast_prob_12.proof : HEE.fast_prob_12 := fun n => Nat.add_comm n 12\n',
@@ -2094,9 +2124,10 @@ class HardeningTests(unittest.TestCase):
             self.assertEqual(board(snap2["solvers"]), {"@bob": 6.5, "@carol": 1})
             # @alice also hit her 5.0 proposer base cap (fast-prob-10,11,12 get +1.0 -> 4.5, fast-prob-13 gets +0.5 -> 5.0, fast-prob-9 gets 0)!
             self.assertEqual((by_id(snap2, "fast-prob-13")["proposer_points"], by_id(snap2, "fast-prob-9")["proposer_points"]), (0.5, 0))
-            # Model `gpt-5.5` has 1.5 survival pts + 5.0 model cap = 6.5 pts (not 7.5)!
+            # Both users keep their own grant even though they used the same model and tool.
             gpt_row = next(m for m in snap2["models"] if m["handle"] == "gpt-5.5")
-            self.assertEqual(gpt_row["points"], 6.5)
+            self.assertEqual(gpt_row["points"], 7.5)
+            self.assertEqual(board(snap2["harnesses"])["codex"], 7.5)
 
     def test_agent_protocol_and_model_leaderboards(self) -> None:
         from hee.arena import agent_badges, agent_models
@@ -2158,7 +2189,7 @@ class HardeningTests(unittest.TestCase):
             out_site = Path(tmp) / "_site"
             build_static_site(repo.root, out_site, as_of="2026-03-05T00:00:00Z")
             api = json.loads((out_site / "problems.json").read_text(encoding="utf-8"))
-            self.assertEqual(api["schema"], 2)
+            self.assertEqual(api["schema"], 3)
             self.assertEqual(api["scoring"]["solver_base_points"], 1)
             self.assertEqual(api["scoring"]["solver_base_cap"], 5)
             self.assertEqual(len(api["model_proposers"]), 2)
@@ -2166,6 +2197,17 @@ class HardeningTests(unittest.TestCase):
 
 
 class AttributionAndMigrationTests(unittest.TestCase):
+    def test_independent_axis_splits_and_reserved_model_credit(self) -> None:
+        from hee.arena import credit_shares
+
+        pairs = [("codex", "gpt-5.5"), ("cursor", "gpt-5.5"), ("cursor", "gpt-6.2-astra")]
+        self.assertEqual(credit_shares(pairs, 1, 4), {"gpt-5.5": 2, "gpt-6.2-astra": 2})
+        self.assertEqual(credit_shares(pairs, 0, 4), {"codex": 2, "cursor": 2})
+        pairs[2] = ("dot", "undisclosed")
+        self.assertEqual(credit_shares(pairs, 1, 4), {"gpt-5.5": 2})
+        self.assertEqual(credit_shares(pairs, 0, 3), {"codex": 1, "cursor": 1, "dot": 1})
+        self.assertEqual(credit_shares([], 1, 4), {})
+
     def test_run_disclosure_validation_and_legacy(self) -> None:
         from hee.registry import check_attribution, read_attribution
 
@@ -2183,7 +2225,8 @@ class AttributionAndMigrationTests(unittest.TestCase):
         attr, _ = check_attribution({"runs": runs, "primary_model": "carbon"}, "new", strict=True)
         data = attr.run_disclosure()
         self.assertEqual(data["primary_model"], "gemini-4-carbon")
-        self.assertEqual(attr.scored_models, ["gemini-4-carbon (high)"])
+        self.assertEqual(attr.scored_models, ["gemini-4-carbon"])
+        self.assertIn("gemini-4-carbon (high)", attr.display())
         self.assertEqual(data["runs"][0]["run_parameters"], {"seed": 0, "tools": ["lean"]})
         self.assertEqual([r["effort_status"] for r in data["runs"]], ["reported", "exempt"])
         for setting in ("unavailable", "default", "none", "auto"):
@@ -2228,7 +2271,7 @@ class AttributionAndMigrationTests(unittest.TestCase):
             self.assertIsNone(roles["formalizer"]["primary_model"])
             self.assertEqual(roles["formalizer"]["runs"], list(reversed(roles["proposer"]["runs"])))
             self.assertEqual(roles["solver"]["runs"][0]["reasoning_effort"], "high")
-            self.assertEqual(board(api["model_proposers"]), {"gemini-4-carbon (high)": 1.5, "gpt-6.2-astra (medium)": 1.5})
+            self.assertEqual(board(api["model_proposers"]), {"gemini-4-carbon": 1.5, "gpt-6.2-astra": 1.5})
 
     def test_disclosure_in_lean_headers_and_json_closings(self) -> None:
         from hee import lean
@@ -2544,6 +2587,38 @@ class ContributorsAndAffiliationTests(unittest.TestCase):
 
 
 class SpeedupGovernanceAndShelveTests(unittest.TestCase):
+    def test_ruling_requires_authenticated_independent_reviewer(self) -> None:
+        from hee.triage import _ruling_conflict
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = GitRepo(Path(tmp))
+            repo.write("hee.json", json.dumps({"maintainers": ["@bob", "@peer"]}))
+            repo.add_problem("prob-cand", HARD_README, "problem.py", HARD_PY)
+            repo.commit("open", "2026-03-01T00:00:00Z")
+            with mock.patch("hee.cli._find_repo_root", return_value=repo.root):
+                for action in ("accept", "shelve"):
+                    with self.assertRaisesRegex(SystemExit, "independent"):
+                        cli_main([action, "prob-cand", "--reviewer", "@BOB", "--note", "reviewed"])
+
+            pr = {"user": {"login": "bob"}, "head": {"sha": "tip"}}
+            files = [{"filename": "maintainers/decisions.json", "status": "added"}]
+            row = {"id": "prob-cand", "action": "accept", "reviewer": "@bob"}
+            approval = {"id": 1, "user": {"login": "peer"}, "state": "APPROVED", "commit_id": "tip"}
+
+            def check(reviews):
+                with mock.patch("hee.triage._fetch", return_value=json.dumps({"decisions": [row]})):
+                    return _ruling_conflict(repo.root, "org/repo", pr, files, reviews)
+
+            self.assertIn("independent", check([approval]))
+            row["reviewer"] = "@peer"
+            self.assertIn("independent", check([]))
+            self.assertIn("independent", check([dict(approval, commit_id="stale")]))
+            self.assertFalse(check([approval]))
+            self.assertIn("independent", check([approval, dict(approval, id=2, state="DISMISSED")]))
+            row["action"] = "void"
+            self.assertIn("independent", check([]))
+            self.assertFalse(check([approval]))
+
     def test_shelve_caps_at_five_and_retroactive_accept_unlocks_higher_tiers(self) -> None:
         from datetime import datetime, timedelta, timezone
         from hee.history import format_iso
@@ -2886,28 +2961,40 @@ def solve(inp):
             after = by_id(load_arena_snapshot(repo.root, as_of="2026-03-08T00:00:00Z"), "first-round")
             self.assertEqual((before["status"], after["status"]), ("open", "solved"))
             self.assertEqual(after["speedup_successor"], "next-round")
-            self.assertEqual(before["solver_points"], after["solver_points"])
+            self.assertEqual(before["doublings"], after["doublings"])
+            self.assertEqual(before["doublings"], 2)
             self.assertNotIn("next_target_speedup", after)
             ok, reason = verify_optimize_closing_static(repo.root, "first-round", "solution.py",
                                                        OPT_SPEED_FAST, "carol", status="modified")
             self.assertFalse(ok)
             self.assertIn("closed", reason)
+            repo.write("problems/next-round/solution.py", OPT_SPEED_FAST.replace("@carol", "@dave"))
+            repo.commit('beat previous champion\n\nHEE-Speedup-Record: {"id":"next-round","effective_speedup":8}',
+                        "2026-03-08T06:00:00Z")
+            linked = load_arena_snapshot(repo.root, as_of="2026-03-08T12:00:00Z")
+            self.assertEqual(by_id(linked, "next-round")["supersedes"], "first-round")
+            self.assertEqual(linked["speedup_boards"]["people"][0]["vs_champion"], 3)
+            self.assertEqual(linked["speedup_boards"]["people"][1]["vs_champion"], 0)
+            from hee.arena import decision_participants
+            self.assertIn("dave", decision_participants(repo.root, load_record(repo.root / "problems/next-round")))
             repo.write("maintainers/decisions.json", json.dumps([
                 {"id": "next-round", "action": "void", "date": "2026-03-09T00:00:00Z", "reason": "invalid task"}
             ]))
             repo.commit("void next round", "2026-03-09T00:00:00Z")
             self.assertEqual(speedup_closures(repo.root), {"next-round": ""})
+            voided = load_arena_snapshot(repo.root, as_of="2026-03-10")["speedup_boards"]["people"]
+            self.assertEqual([(row["handle"], row["doublings"]) for row in voided], [("@carol", 2)])
             ok, reason = verify_optimize_closing_static(repo.root, "next-round", "solution.py", OPT_SPEED_FAST, "carol")
             self.assertFalse(ok)
             self.assertIn("closed", reason)
 
-    def test_speedup_pool_is_conserved_when_a_result_is_split(self) -> None:
+    def test_speedup_doublings_are_conserved_when_a_result_is_split(self) -> None:
         # All three histories lead to 16x. Neither splitting across PRs nor changing
-        # hands increases total points. A repeat contributor keeps every share.
+        # hands increases total doublings. Previous gains are permanent.
         for gains, expected in [
-            ([16], {"@carol": 2}),
-            ([2, 8], {"@carol": 0.5, "@dave": 1.5}),
-            ([2, 2, 2, 2], {"@carol": 0.5, "@dave": 1.5}),
+            ([16], {"@carol": 4}),
+            ([2, 8], {"@carol": 1, "@dave": 3}),
+            ([2, 2, 2, 2], {"@carol": 1, "@dave": 3}),
         ]:
             with self.subTest(gains=gains), tempfile.TemporaryDirectory() as tmp:
                 repo = GitRepo(Path(tmp))
@@ -2926,11 +3013,14 @@ def solve(inp):
                     prior *= gain
                 snap = load_arena_snapshot(repo.root, as_of="2026-03-10")
                 item = by_id(snap, "speed-pool")
-                self.assertEqual((item["solver_pool"], item["solver_points"], item["proposer_points"]), (2, 2, 1))
+                self.assertNotIn("solver_pool", item)
+                self.assertEqual((item["points"], item["solver_points"], item["proposer_points"]), (0, 0, 0))
                 self.assertEqual(item["stage"], "candidate")
-                self.assertAlmostEqual(sum(m["share"] for m in item["speedup_records"]), 1.0)
-                self.assertEqual(board(snap["solvers"]), expected)
-                self.assertEqual(board(snap["proposers"]), {"@alice": 1})
+                self.assertEqual(sum(m["delta_doublings"] for m in item["speedup_records"]), 4)
+                self.assertEqual({r["handle"]: r["doublings"] for r in snap["speedup_boards"]["people"]}, expected)
+                self.assertEqual(sum(r["vs_champion"] for r in snap["speedup_boards"]["people"]), 3 if len(gains) > 1 else 0)
+                for key in ("solvers", "proposers", "models", "model_proposers", "harnesses", "harness_proposers"):
+                    self.assertFalse(snap[key])
 
     def test_king_of_the_hill_speedup_lifecycle_review_triage_scoring_time_travel_and_site(self) -> None:
         from hee.site import build_static_site
@@ -2977,11 +3067,11 @@ def solve(inp):
             repo.write("problems/spd-relay/baseline.py", base_4x)
             repo.commit("open spd-relay", when="2026-03-01T00:00:00Z")
 
-            # Unchallenged speedup benchmark does NOT farm survival points over time (stays at 1-pt base floor on Day 3)
+            # Unchallenged speedup benchmark does NOT farm survival points over time
             snap_init = load_arena_snapshot(repo.root, as_of="2026-03-04T00:00:00Z")
             p_init = by_id(snap_init, "spd-relay")
-            self.assertEqual((p_init["status"], p_init["points"], p_init["survival_points"]), ("open", 1, 0))
-            self.assertEqual(board(snap_init["proposers"]), {"@alice": 1, "@frank": 1})
+            self.assertEqual((p_init["status"], p_init["points"], p_init["survival_points"]), ("open", 0, 0))
+            self.assertEqual(snap_init["proposers"], [])
 
             # 1) Day 4: @carol opens PR #1 with ~4x solver
             repo.git("checkout", "-q", "-b", "pr-carol")
@@ -3060,9 +3150,10 @@ def solve(inp):
                 with mock.patch("hee.arena.load_speedup_overrides", return_value=overrides):
                     early = by_id(load_arena_snapshot(repo.root, as_of="2026-03-05T12:00:00Z"), "spd-relay")
                     self.assertIn("candidate_at", early)
-                    self.assertEqual(early["solver_points"], 2)
+                    self.assertEqual(early["solver_points"], 0)
+                    self.assertAlmostEqual(early["doublings"], math.log2(speed), places=3)
                     later = by_id(load_arena_snapshot(repo.root, as_of="2026-03-07T00:00:00Z"), "spd-relay")
-                    self.assertEqual((later["stage"], later["points"], later["status"]), ("candidate", 1, "open"))
+                    self.assertEqual((later["stage"], later["points"], later["status"]), ("candidate", 0, "open"))
 
             # Accept into benchmark on Day 6, plus a metadata-only attribution backfill commit on Day 7 (no trailer!):
             repo.write(
@@ -3080,10 +3171,10 @@ def solve(inp):
             self.assertEqual((p_mid["status"], p_mid["stage"]), ("open", "benchmark"))
             self.assertEqual((p_mid["best_speedup"], p_mid["doublings"], p_mid["next_target_speedup"]), (4.0, 2.0, 6.0))
             self.assertEqual(len(p_mid["speedup_records"]), 1)
-            self.assertEqual((p_mid["points"], p_mid["solver_points"]), (1, 2))
-            self.assertEqual(board(snap_mid["proposers"]), {"@alice": 1, "@frank": 1})
-            self.assertEqual(board(snap_mid["solvers"]), {"@carol": 2})
-            self.assertEqual(board(snap_mid["models"]), {"gpt-6.2-astra (xhigh)": 2})
+            self.assertEqual((p_mid["points"], p_mid["solver_points"]), (0, 0))
+            self.assertEqual(snap_mid["speedup_boards"]["models"][0]["handle"], "gpt-6.2-astra")
+            self.assertEqual(snap_mid["speedup_boards"]["people"][0]["doublings"], 2)
+            self.assertEqual(p_mid["attribution"]["speedup_solvers"][0]["runs"][0]["reasoning_effort"], "xhigh")
 
             # Static site build copies `problems/spd-relay/solution.py` so challengers can inspect the current champion!
             site_dir = Path(tmp) / "site-open"
@@ -3201,30 +3292,32 @@ def solve(inp):
             repo.commit(f"Beat spd-relay champion (#102)\n\n{body_2}", when="2026-03-11T02:00:00Z")
 
             # Final snapshot at Day 25: the 48x estimate assumes identical conditions.
-            # Carol and Dave split 2 points in proportion to their 2 and 3 doublings.
-            # Alice and Frank keep 1 point each.
+            # Carol and Dave retain the two and three doublings they contributed.
             snap_end = load_arena_snapshot(repo.root, as_of="2026-03-26T00:00:00Z")
             p_end = by_id(snap_end, "spd-relay")
             self.assertEqual((p_end["status"], p_end["stage"], p_end["solver"]), ("open", "benchmark", "@dave"))
             self.assertEqual((p_end["best_speedup"], p_end["doublings"], p_end["next_target_speedup"]), (32.0, 5.0, 48.0))
-            self.assertEqual((p_end["points"], p_end["solver_points"]), (1, 2))
+            self.assertEqual((p_end["points"], p_end["solver_points"]), (0, 0))
             self.assertEqual(len(p_end["speedup_records"]), 2)
-            self.assertEqual(board(snap_end["proposers"]), {"@alice": 1, "@frank": 1})
-            self.assertEqual(board(snap_end["solvers"]), {"@dave": 1.2, "@carol": 0.8})
-            self.assertEqual(
-                board(snap_end["models"]),
-                {"claude-opus-4-6 (high)": 1.2, "gpt-6.2-astra (xhigh)": 0.8},
-            )
+            speed = snap_end["speedup_boards"]
+            self.assertEqual({r["handle"]: r["doublings"] for r in speed["people"]}, {"@dave": 3, "@carol": 2})
+            self.assertEqual({r["handle"]: r["doublings"] for r in speed["models"]},
+                             {"claude-opus-4-6": 3, "gpt-6.2-astra": 2})
+            self.assertEqual(speed["people"][0]["vs_champion"], 3)
+            from hee.arena import decision_participants
+            self.assertEqual(decision_participants(repo.root, load_record(repo.root / "problems/spd-relay")),
+                             {"alice", "frank", "carol", "dave"})
             self.assertIn("Stanford University", snap_end["institutions"])
             self.assertIn("ETH Zurich", snap_end["institutions"])
 
-            for effective, incumbent, gain, points in [(3.2, 1.6, 2, 0.67), (52.51, 34.439, 1.525, 0.47)]:
+            for effective, incumbent, gain in [(3.2, 1.6, 2), (52.51, 34.439, 1.525)]:
                 adjustment = [{"id": "spd-relay", "effective_speedup": effective, "incumbent_speedup": incumbent,
                                "improvement_over_incumbent": gain}]
                 with mock.patch("hee.arena.load_speedup_overrides", return_value=adjustment):
                     replay = by_id(load_arena_snapshot(repo.root), "spd-relay")
                     record = replay["speedup_records"][-1]
-                    self.assertEqual((replay["best_speedup"], record["gain"], record["points"]), (effective, gain, points))
+                    self.assertEqual((replay["best_speedup"], record["gain"]), (effective, gain))
+                    self.assertAlmostEqual(record["delta_doublings"], math.log2(gain), places=3)
                     self.assertEqual(replay["stage"], "benchmark")
 
             # Further `solution.py` modifications remain eligible for static triage checks!
@@ -3233,11 +3326,11 @@ def solve(inp):
             )
             self.assertTrue(ok_after)
 
-            # Historical `--as-of` time-travel back to Day 8 reconstructs @carol's 4x record (2 pts) and 1 proposer point.
+            # Historical `--as-of` time-travel back to Day 8 reconstructs @carol's 4x record and its two doublings.
             snap_back = load_arena_snapshot(repo.root, as_of="2026-03-09T00:00:00Z")
             p_back = by_id(snap_back, "spd-relay")
-            self.assertEqual((p_back["status"], p_back["best_speedup"], p_back["points"]), ("open", 4.0, 1))
-            self.assertEqual(board(snap_back["solvers"]), {"@carol": 2})
+            self.assertEqual((p_back["status"], p_back["best_speedup"], p_back["points"]), ("open", 4.0, 0))
+            self.assertEqual(snap_back["speedup_boards"], snap_mid["speedup_boards"])
 
 
 if __name__ == "__main__":
