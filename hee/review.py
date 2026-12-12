@@ -56,6 +56,11 @@ SPEEDUP_NOTE = (
     "cannot replace timing."
 )
 BASELINE_SEEDS = (7, 11, 23)
+# Wall-clock budget per baseline seed. A step count is not a budget: the same `steps`
+# buys a different number of evaluations on every machine and for every `check` cost, so
+# a construction problem can survive this gate and then fall to seconds of the identical
+# search run by a contributor. Override with `HEE_BASELINE_BUDGET_S` (0 disables).
+BASELINE_BUDGET_S = float(os.environ.get("HEE_BASELINE_BUDGET_S", "20") or 0.0)
 PROTECTED = ("maintainers/", "challenges/", "hee.json")
 BOTS = {"github-actions[bot]", "hee-challenger"}
 
@@ -292,7 +297,7 @@ def _check_duplicates_and_formal(rec, records, cfg, snap, steps: int, run_lean: 
 
     if rec.py is not None and not rec.historical:
         for seed in BASELINE_SEEDS:
-            hit = search_solution(rec.py, steps=steps, seed=seed)
+            hit = search_solution(rec.py, steps=steps, seed=seed, budget_s=BASELINE_BUDGET_S)
             if hit is not None:
                 raise ValueError(
                     f"the baseline solver settles it at step {hit['step']} (seed {seed}): {hit['solution']}. "
@@ -308,7 +313,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
     if README_FILE not in added_set:
         raise ValueError(f"new problem folder must include {README_FILE}.")
 
-    rep = validate_record(pdir, strict_speedup=True)
+    rep = validate_record(pdir, strict_speedup=True, reference_gate=True)
     rec = load_record(pdir)
     if not rec.historical:
         _, p_warns = check_attribution(rec.proposer_raw_fields, f"{pid}/{README_FILE}", strict=True)
@@ -357,7 +362,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
         needs.add("review")
         if rec.has_lean:
             needs.add("lean")
-        notes.append(f"problems/{pid}: Python problem ({rep['domain']}, pre-check {rep['precheck']}) survived baseline x{len(BASELINE_SEEDS)}"
+        notes.append(f"problems/{pid}: Python problem ({rep['domain']}, pre-check {rep['precheck']}) survived baseline x{len(BASELINE_SEEDS)} ({BASELINE_BUDGET_S:g}s each)"
                      + (" (with a Lean restatement, compiled by Lean CI)" if rec.has_lean else "") + "; " + EXEC_NOTE)
     else:
         needs.add("auto")
@@ -365,7 +370,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
 
 
 def _review_formalization(pdir, pid, added_set, records, snap, author, privileged, cfg, steps, run_lean, notes, needs) -> None:
-    rep = validate_record(pdir, strict_speedup=True)
+    rep = validate_record(pdir, strict_speedup=True, reference_gate=True)
     rec = load_record(pdir)
     if not rec.historical and rec.formal_path is not None:
         _, f_warns = check_attribution(rec.formalizer_raw_fields, f"{pid}/{rec.formal_path.name}", strict=True)
@@ -412,7 +417,7 @@ def _review_formalization(pdir, pid, added_set, records, snap, author, privilege
         if rec.has_lean:
             needs.add("lean")
         notes.append(f"problems/{pid}/{fname}: Python formalization ({rep['domain']}) of {pid} survived baseline "
-                     f"x{len(BASELINE_SEEDS)}; " + EXEC_NOTE)
+                     f"x{len(BASELINE_SEEDS)} ({BASELINE_BUDGET_S:g}s each); " + EXEC_NOTE)
 
 
 def _review_restatement(pdir, pid, run_lean, notes, needs) -> None:

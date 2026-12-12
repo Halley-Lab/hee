@@ -35,6 +35,10 @@
       "label": "Devin",
       "aliases": []
     },
+    "deepseek-harness": {
+      "label": "DeepSeek Harness",
+      "aliases": ["deepseek harness"]
+    },
     "hee-challenger": {
       "label": "HEE challenger",
       "aliases": []
@@ -72,6 +76,9 @@
     },
     "swe-2.1-max": {
       "aliases": ["swe 2.1 max"]
+    },
+    "deepseek-flash": {
+      "aliases": ["deepseek flash"]
     }
   },
   "families": [
