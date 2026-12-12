@@ -59,7 +59,7 @@ reasoning_effort: high
 run_parameters: {"temperature":0.2,"max_output_tokens":8192,"seed":7}
 ```
 
-For **two or three models**, use one `runs` entry per contributing harness/model pair. We recommend setting `primary_model` to the model that did the main work for this role. Omit it when responsibility was shared equally or the lead is unknown. Entry order carries no priority. All credited slots share points according to the scoring rules. For repeated attempts with the same pair, record the attempts in its parameters.
+For **two or three models**, use one `runs` entry per contributing harness/model pair. We recommend setting `primary_model` to the model that did the main work for this role. Omit it when responsibility was shared equally or the lead is unknown. Entry order carries no priority. Credit is divided equally among distinct models and, separately, among distinct harnesses. For repeated attempts with the same pair, record the attempts in its parameters.
 
 ```json
 {
@@ -216,9 +216,8 @@ def score(inp, out) -> float: ...   # required when MODE is "minimize" or "maxim
   isolated single-threaded subprocess across interleaved holdout rounds. New `speedup` submissions **omit `TARGET`** from
   `task.py`, must have a public baseline batch runtime **`>= 250 ms`**, and pass **2-maintainer semantic review**
   verifying that deterministic cost cannot replace timing, `baseline.py` is clean vectorized code, and genuine
-  algorithmic speedup headroom exists. Each record must improve by at least 1.5×. Record holders share 2 points
-  per task in proportion to the doublings contributed. Shares update with each record. The proposer and formalizer
-  each earn 1 point once for the first independent record. [Scoring example](scoring.md#king-of-the-hill-speedup-scoring-mode--speedup)
+  algorithmic speedup headroom exists. Each record must improve by at least 1.5×. Each record earns `log₂(gain)` doublings on
+  the Speedup leaderboard. Speedup tasks award no ordinary points. [Scoring example](scoring.md#king-of-the-hill-speedup-scoring-mode--speedup)
 - **Starting a successor round.** If you build on an existing speedup champion, set `SUPERSEDES = "previous-id"`
   in `task.py` and copy its current `solution.py` unchanged to `baseline.py`. Submit the new round separately.
   Maintainers check that the tasks belong to the same progression. Merging the new round freezes the old one.
@@ -239,7 +238,7 @@ request:
 | `problem.lean` | `proof.lean` (`theorem HEE.my_conjecture.proof : HEE.my_conjecture`) | `disproof.lean` (`theorem HEE.my_conjecture.disproof : ¬ HEE.my_conjecture`) |
 | `problem.py` (`CLAIM = "forall"`, default) | `proof.lean`, after a Lean restatement is added | `counterexample.json` (`domain(x)` True and `check(x)` False) |
 | `problem.py` (`CLAIM = "exists"`) | `witness.json` (`domain(x)` True and `check(x)` True) | `disproof.lean`, after a Lean restatement is added |
-| `task.py` + `baseline.py` | `solution.py` (`solved` when meeting `TARGET` on `minimize`/`maximize`; on `MODE = "speedup"`, open-ended King-of-the-Hill records beating `baseline.py` or the current champion by `>= 1.5x`, sharing 2 points per task by doublings contributed) | — |
+| `task.py` + `baseline.py` | `solution.py` (`solved` when meeting `TARGET` on `minimize`/`maximize`; on `MODE = "speedup"`, open-ended King-of-the-Hill records beating `baseline.py` or the current champion by `>= 1.5x`, earning `log₂(gain)` doublings) | — |
 
 A Lean restatement is a `problem.lean` added to a Python problem's folder that states the same claim as
 `def HEE.<name> : Prop`. A maintainer checks that it is faithful before it merges.

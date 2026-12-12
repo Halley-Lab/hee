@@ -4,10 +4,9 @@
 * **Original problem** (once formalized): +0.5 for every full 12 hours it stays open (1 point a day), which makes
   5 on day 5; then it is worth exactly 10, 20, 30 and 50 from days 10, 20, 30 and 50 (50 is the maximum). Time runs from
   the merge of its formal statement into `main` to the merge of the first valid closing file.
-  * **Defense (proposer & formalizer):** strictly credited with the problem's survival points (`0` before 12 h).
-  * **Attack (solver):** credited with the problem's survival points, with a **fast-solve floor** of `solver_base_points`
-    (1 point) on `< 24 h` closes; each solver's (and each AI model's) cumulative fast-solve top-up
-    `max(0, solver_base_points - survival_points)` is capped at `solver_base_cap` (5 points).
+  * Each person has a separate base-floor allowance for setting and solving. Project their settled
+    credit onto models and harnesses without applying additional caps.
+* **Speedup** records earn additive log2 gains on an independent leaderboard.
 * **AI agent & model attribution:** every non-historical problem and closing file declares `agent` / `AGENT`
   (`human` or `<harness>/<model>`, e.g. `codex/gpt-5.5`, `claude-code/claude-opus-4-6`), populating both the People
   leaderboards (with agent tags) and the AI Models proposer & solver leaderboards.
@@ -75,10 +74,17 @@ BOT = "@hee-challenger"
 
 
 def attr_pairs(attr: Optional[Attribution]) -> List[Tuple[str, str]]:
-    """Return leaderboard `(harness, tiered_model)` pairs for an `Attribution` (`[]` for pure human)."""
-    if attr is None or attr.human:
-        return []
-    return attr.scored_pairs
+    """Return leaderboard `(harness, model)` pairs for an `Attribution` (`[]` for pure human)."""
+    return attr.scored_pairs if attr else []
+
+
+def credit_shares(pairs: List[Tuple[str, str]], column: int, credit: float) -> Dict[str, float]:
+    """Split once per distinct participant on this axis. Reserve opaque and non-LLM slots."""
+    names = {_model_key(pair[column]): pair[column] for pair in pairs}
+    return {
+        name: credit / len(names) for name in names.values()
+        if name and (column == 0 or is_scored_model(name))
+    }
 
 
 def parse_agent_entries(agent: str) -> List[Tuple[str, str]]:
@@ -199,8 +205,44 @@ class _Board:
         return out
 
 
+class _SpeedupBoards:
+    """Accumulate unrounded gains. Beating an incumbent is a subset of the total."""
+
+    def __init__(self) -> None:
+        self.rows: Dict[str, Dict[str, Dict[str, Any]]] = {"people": {}, "models": {}, "harnesses": {}}
+
+    def add(self, pid: str, record: Dict[str, Any], doublings: float) -> None:
+        pairs = record["solver_pairs"]
+        credits = {
+            "people": {record["solver"]: doublings} if record["solver"] != BOT else {},
+            "models": credit_shares(pairs, 1, doublings),
+            "harnesses": credit_shares(pairs, 0, doublings),
+        }
+        for axis, shares in credits.items():
+            for name, amount in shares.items():
+                key = name.lower() if axis == "people" else _model_key(name)
+                row = self.rows[axis].setdefault(key, {
+                    "handle": name, "doublings": 0.0, "vs_champion": 0.0, "records": 0, "tasks": set(),
+                })
+                row["doublings"] += amount
+                if record["vs_champion"]:
+                    row["vs_champion"] += amount
+                row["records"] += 1
+                row["tasks"].add(pid)
+
+    def ranked(self) -> Dict[str, List[Dict[str, Any]]]:
+        return {
+            axis: [
+                dict(row, tasks=len(row["tasks"]), doublings=round(row["doublings"], 4),
+                     vs_champion=round(row["vs_champion"], 4))
+                for row in sorted(rows.values(), key=lambda r: (-r["doublings"], r["handle"].lower()))
+            ]
+            for axis, rows in self.rows.items()
+        }
+
+
 def _num(x: float) -> Any:
-    """Points are whole numbers except in unusual configurations; keep JSON tidy."""
+    """Round point totals for display and JSON only."""
     return int(x) if float(x).is_integer() else round(x, 2)
 
 
@@ -370,6 +412,7 @@ def problem_speedup_state(
                 "doublings": round(cur_dbl, 4),
                 "delta_doublings": round(delta_dbl, 4),
                 "raw_delta_doublings": delta_dbl,
+                "measured": bool(rec_data and ("effective_speedup" in rec_data or "speedup" in rec_data)),
                 "meta": meta,
             }
         )
@@ -390,6 +433,17 @@ def problem_speedup_state(
         "self_closed": self_closed,
         "self_entry": self_entry,
     }
+
+
+def decision_participants(repo_root: Path, rec: Record) -> Set[str]:
+    """Logins with a stake in a ruling. Read metadata only, including previous champions."""
+    handles = {rec.proposer, rec.formalizer}
+    if rec.opt is not None and rec.opt.mode == "speedup":
+        state = problem_speedup_state(repo_root, rec)
+        handles.update(m["meta"]["solver"] for m in state["milestones"])
+    for path in rec.closing_files():
+        handles.add(read_closer(rec, path, run_bench=False)["solver"])
+    return {h.lstrip("@").lower() for h in handles if h}
 
 
 def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: bool = False) -> Dict[str, Any]:
@@ -414,6 +468,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             stage_rulings[d["id"]] = d
 
     closures = _speedup_closures(repo_root, commits, now, set(voided))
+    predecessors = {nxt: prev for prev, nxt in closures.items() if nxt}
     per = float(cfg["points_per_period"])
     ph = float(cfg["period_hours"])
     steps = parse_steps(cfg["point_steps"])
@@ -424,8 +479,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
     solver_base_cap = float(cfg.get("solver_base_cap", base_cap))
     unrev_cap = float(cfg.get("unreviewed_max_points", steps[0][1] if steps else 5.0))
     spd_step = float(cfg.get("speedup_step_ratio", MIN_SPEEDUP_STEP))
-    spd_pool = float(cfg["speedup_solver_pool"])
-    spd_prop_base = float(cfg.get("speedup_proposer_base", 1.0))
+    speedup_boards = _SpeedupBoards()
 
     def added(path: Path) -> datetime:
         return commits.get(path.relative_to(repo_root).as_posix(), (now, ""))[0]
@@ -469,12 +523,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
 
     problems: List[Dict[str, Any]] = []
     pending_defense: List[Tuple[datetime, str, Record, Dict[str, Any], bool, Attribution, float]] = []
-    pending_closed: List[
-        Tuple[
-            datetime, str, int, Dict[str, Any], Optional[Dict[str, Any]],
-            str, str, Attribution, bool, float, float, float, bool,
-        ]
-    ] = []
+    pending_closed: List[Tuple[datetime, str, Dict[str, Any], Attribution, bool, float]] = []
     contrib_events: List[Tuple[datetime, int, str, int, str, str, str]] = []
 
     for pdir in problem_dirs(repo_root):
@@ -620,6 +669,10 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
 
         assert opened is not None
         ruling = stage_rulings.get(rec.id)
+        if ruling and ruling.get("reviewer", "").lstrip("@").lower() in {
+            h.lstrip("@").lower() for h in (rec.proposer, rec.formalizer) if h
+        }:
+            raise ValueError(f"{rec.id}: review requires an independent maintainer")
         acc = ruling if (ruling and ruling["action"] == "accept") else None
         shv = ruling if (ruling and ruling["action"] == "shelve") else None
 
@@ -637,8 +690,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         closer_attr = Attribution(human=False)
         closer_rank = opened_rank
         solver_aff = ""
-        speedup_slices: List[Tuple[datetime, int, Dict[str, Any], Optional[Dict[str, Any]], float]] = []
-
+        milestones: List[Dict[str, Any]] = []
         if is_speedup:
             sp_state = problem_speedup_state(
                 repo_root,
@@ -681,21 +733,18 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     method=smeta.get("method", ""),
                 )
             else:
-                ms = sp_state["milestones"]
-                if not void and not rec.historical:
-                    item["solver_pool"] = _num(spd_pool)
-                # Award a fixed total. Ratios multiply and log gains add, so
-                # staging the same improvement cannot increase its share.
-                total_doublings = sp_state["raw_doublings"]
+                # Use the same verified lineage as round retirement, including pre-SUPERSEDES tasks.
+                predecessor = predecessors.get(rec.id)
+                milestones = sp_state["milestones"]
                 pub_records: List[Dict[str, Any]] = []
-                for m_idx, m in enumerate(ms):
+                for m_idx, m in enumerate(milestones):
                     m_meta = m["meta"]
                     m_attr: Attribution = m_meta["attribution"]
                     m_pairs = attr_pairs(m_attr)
                     m_end = max(m["when"], opened)
                     m_hours = max(0.0, (m_end - opened).total_seconds() / 3600.0)
-                    fraction = 0.0 if void or rec.historical else m["raw_delta_doublings"] / total_doublings
-                    slice_pts = spd_pool * fraction
+                    # Inferred thresholds for legacy/working-tree solutions are not measurements.
+                    scored = bool(m["measured"] and not (void or rec.historical or classic))
                     rec_row: Dict[str, Any] = {
                         "sha": m["sha"][:12] if m["sha"] else "",
                         "at": format_iso(m_end),
@@ -707,8 +756,8 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                         "incumbent_speedup": m["incumbent_speedup"],
                         "doublings": m["doublings"],
                         "delta_doublings": m["delta_doublings"],
-                        "share": fraction,
-                        "points": 0,
+                        "scored": scored,
+                        "vs_champion": m["incumbent_speedup"] is not None or (m_idx == 0 and bool(predecessor)),
                         "solver": m_meta["solver"],
                         "solver_agent": m_meta["agent"],
                         "solver_badge": " + ".join(m_attr.badges()),
@@ -722,20 +771,21 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     if m_meta.get("affiliation"):
                         rec_row["solver_affiliation"] = m_meta["affiliation"]
                     pub_records.append(rec_row)
-                    speedup_slices.append((m_end, m_idx, m, rec_row, slice_pts))
+                    if scored:
+                        speedup_boards.add(rec.id, rec_row, m["raw_delta_doublings"])
 
                 item["status"] = "open"
-                if rec.opt.supersedes:
-                    item["supersedes"] = rec.opt.supersedes
+                if predecessor:
+                    item["supersedes"] = predecessor
                 # Compatibility estimate only. Admission uses the re-timed champion.
                 item["required_gain"] = spd_step
-                item["next_target_speedup"] = round((sp_state["best_speedup"] if ms else 1.0) * spd_step, 3)
-                if ms:
-                    last_m = ms[-1]
+                item["next_target_speedup"] = round((sp_state["best_speedup"] if milestones else 1.0) * spd_step, 3)
+                if milestones:
+                    last_m = milestones[-1]
                     lmeta = last_m["meta"]
                     closer_attr = lmeta["attribution"]
                     item["attribution"]["solver"] = closer_attr.run_disclosure()
-                    item["attribution"]["speedup_solvers"] = [m["meta"]["attribution"].run_disclosure() for m in ms]
+                    item["attribution"]["speedup_solvers"] = [m["meta"]["attribution"].run_disclosure() for m in milestones]
                     c_pairs = attr_pairs(closer_attr)
                     last_end = max(last_m["when"], opened)
                     solver_aff = lmeta.get("affiliation", "")
@@ -811,9 +861,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             continue
 
         if is_speedup:
-            # Fixed once per problem, regardless of baseline strength or record order.
-            independent = bool(speedup_slices) and not (void or item.get("self_closed") or classic)
-            surv = spd_prop_base if independent else 0.0
+            surv = 0.0
         else:
             surv = (0.0 if not closed else level_pts) if classic else _surv_at_hours(hours)
             if void:
@@ -823,7 +871,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 surv = 0.0
 
         valid_orig = not classic and not void and not item.get("self_closed")
-        prob_pts = max(base_pts, surv) if valid_orig else surv
+        prob_pts = max(base_pts, surv) if valid_orig and not is_speedup else surv
 
         if valid_orig:
             if not is_speedup:
@@ -863,53 +911,30 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             contrib_events.append((r_when, r_rank, rec.id, 2, r_handle, r_aff, r_role))
 
         if is_speedup:
-            if item.get("self_closed"):
-                if item.get("solver") and item["solver"] != BOT:
-                    contrib_events.append((end, closer_rank, rec.id, 3, item["solver"], solver_aff, ""))
-                pending_closed.append(
-                    (
-                        end, rec.id, 0, item, None, item["solver"], item["solver_agent"], closer_attr,
-                        classic, 0.0, 0.0, 1.0, True,
-                    )
-                )
-            else:
-                seen_solvers_for_prob: Set[str] = set()
-                for m_end, m_idx, m, rec_row, slice_pts in speedup_slices:
-                    m_meta = m["meta"]
-                    s_handle = m_meta["solver"]
-                    if s_handle and s_handle != BOT:
-                        sk = s_handle.lower()
-                        s_role = "solved" if sk not in seen_solvers_for_prob else ""
-                        seen_solvers_for_prob.add(sk)
-                        contrib_events.append(
-                            (m_end, m["rank"], rec.id, 3 + m_idx, s_handle, m_meta.get("affiliation", ""), s_role)
-                        )
-                    pending_closed.append(
-                        (
-                            m_end, rec.id, m_idx, item, rec_row, s_handle, m_meta["agent"], m_meta["attribution"],
-                            classic, slice_pts if classic else 0.0, slice_pts, 0.0, False,
-                        )
-                    )
-        else:
-            if closed and item["solver"] and item["solver"] != BOT:
+            # Retain contributor history, including superseded rounds, outside the points ledger.
+            seen_solvers: Set[str] = set()
+            for idx, m in enumerate(milestones):
+                meta = m["meta"]
+                handle = meta["solver"]
+                if handle and handle != BOT:
+                    role = "solved" if handle.lower() not in seen_solvers else ""
+                    seen_solvers.add(handle.lower())
+                    contrib_events.append((max(opened, m["when"]), m["rank"], rec.id, 3 + idx,
+                                           handle, meta.get("affiliation", ""), role))
+            if item.get("self_closed") and item.get("solver") and item["solver"] != BOT:
+                contrib_events.append((end, closer_rank, rec.id, 3, item["solver"], solver_aff, ""))
+            continue
+
+        if closed:
+            if item["solver"] and item["solver"] != BOT:
                 s_role = "" if item.get("self_closed") else "solved"
                 contrib_events.append((end, closer_rank, rec.id, 3, item["solver"], solver_aff, s_role))
-
-            if closed:
-                pending_closed.append(
-                    (
-                        end, rec.id, 0, item, None, item["solver"], item["solver_agent"], closer_attr,
-                        classic, level_pts, surv, 1.0, bool(item.get("self_closed")),
-                    )
-                )
-
+            pending_closed.append((end, rec.id, item, closer_attr, classic, surv))
         if not classic:
             pending_defense.append((opened, rec.id, rec, item, shared, eff_prop_attr, surv))
 
     # Settle proposer/formalizer base floor (`base_points`, capped at `base_points_cap`) in chronological `opened_at` order.
     prop_base_used: Dict[str, float] = {}
-    mprop_base_used: Dict[str, float] = {}
-    hprop_base_used: Dict[str, float] = {}
 
     def _credit_defense_person(handle: str, surv_val: float, self_closed: bool) -> float:
         if self_closed:
@@ -921,41 +946,10 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         prop_base_used[hk] = prop_base_used.get(hk, 0.0) + grant
         return surv_val + grant
 
-    def _credit_defense_pairs(pairs: List[Tuple[str, str]], surv_val: float, self_closed: bool, **counts: int) -> None:
-        if not pairs:
-            return
-        k = len(pairs)
-        seen_m: Set[str] = set()
-        seen_h: Set[str] = set()
-        for h, m in pairs:
-            if is_scored_model(m):
-                mk = _model_key(m) or m.lower()
-                if self_closed:
-                    m_pts = 0.0
-                else:
-                    m_surv = surv_val / k
-                    m_need = max(0.0, base_pts / k - m_surv)
-                    m_rem = max(0.0, base_cap - mprop_base_used.get(mk, 0.0))
-                    m_grant = min(m_need, m_rem)
-                    mprop_base_used[mk] = mprop_base_used.get(mk, 0.0) + m_grant
-                    m_pts = m_surv + m_grant
-                m_counts = counts if mk not in seen_m else {}
-                seen_m.add(mk)
-                model_proposers.add(m, m_pts, **m_counts)
-            if h:
-                hk = _model_key(h) or h.lower()
-                if self_closed:
-                    h_pts = 0.0
-                else:
-                    h_surv = surv_val / k
-                    h_need = max(0.0, base_pts / k - h_surv)
-                    h_rem = max(0.0, base_cap - hprop_base_used.get(hk, 0.0))
-                    h_grant = min(h_need, h_rem)
-                    hprop_base_used[hk] = hprop_base_used.get(hk, 0.0) + h_grant
-                    h_pts = h_surv + h_grant
-                h_counts = counts if hk not in seen_h else {}
-                seen_h.add(hk)
-                harness_proposers.add(h, h_pts, **h_counts)
+    def _credit_defense_pairs(pairs: List[Tuple[str, str]], credit: float, **counts: int) -> None:
+        for board, col in ((harness_proposers, 0), (model_proposers, 1)):
+            for name, amount in credit_shares(pairs, col, credit).items():
+                board.add(name, amount, **counts)
 
     for _, _, rec, item, shared, eff_prop_attr, surv in sorted(pending_defense, key=lambda x: (x[0], x[1])):
         sc = bool(item.get("self_closed"))
@@ -972,27 +966,17 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             proposers.add(rec.formalizer, form_pts, badges=f_attr.badges(), formalized=1, benchmark=in_bench)
             totals["defense"]["ai" if p_attr.is_ai else "human"] += prop_pts
             totals["defense"]["ai" if f_attr.is_ai else "human"] += form_pts
-            _credit_defense_pairs(attr_pairs(p_attr), surv, sc, **{state_col: 1, "benchmark": in_bench})
-            _credit_defense_pairs(attr_pairs(f_attr), surv, sc, formalized=1, benchmark=in_bench)
+            _credit_defense_pairs(attr_pairs(p_attr), prop_pts, **{state_col: 1, "benchmark": in_bench})
+            _credit_defense_pairs(attr_pairs(f_attr), form_pts, formalized=1, benchmark=in_bench)
         else:
             proposers.add(rec.proposer, prop_pts, badges=eff_prop_attr.badges(), **{state_col: 1, "benchmark": in_bench})
             totals["defense"]["ai" if eff_prop_attr.is_ai else "human"] += prop_pts
-            _credit_defense_pairs(attr_pairs(eff_prop_attr), surv, sc, **{state_col: 1, "benchmark": in_bench})
+            _credit_defense_pairs(attr_pairs(eff_prop_attr), prop_pts, **{state_col: 1, "benchmark": in_bench})
 
-    # Settle closed / partial-speedup slices in chronological order so `solver_base_cap` is deterministic.
+    # Each non-speedup problem has at most one closing file.
     person_base_used: Dict[str, float] = {}
-    model_base_used: Dict[str, float] = {}
-    harness_base_used: Dict[str, float] = {}
-    seen_person_probs: Set[Tuple[str, str]] = set()
-    seen_model_probs: Set[Tuple[str, str]] = set()
-    seen_harness_probs: Set[Tuple[str, str]] = set()
-    solver_pts_acc: Dict[str, float] = {}
-    solver_bonus_acc: Dict[str, float] = {}
-
-    for (
-        _, pid, _, item, rec_row, s_handle, s_agent, closer_attr,
-        classic, slice_level_pts, slice_surv, share, is_sc,
-    ) in sorted(pending_closed, key=lambda x: (x[0], x[1], x[2])):
+    for _, _, item, closer_attr, classic, surv in sorted(pending_closed, key=lambda x: (x[0], x[1])):
+        s_handle, s_agent = item["solver"], item["solver_agent"]
         st = item["status"]
         kind = "proofs" if st == "proved" else ("solutions" if (st == "solved" or item["format"] == "optimize") else "disproofs")
         is_bot = s_handle == BOT
@@ -1010,84 +994,34 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     bot_pairs[0][1] if is_scored_model(bot_pairs[0][1]) else bot_pairs[0][0]
                 )
 
-        if is_sc:
+        if item.get("self_closed"):
             if not is_bot:
                 solvers.add(s_handle, 0.0, badges=closer_attr.badges(), **{kind: 1, "classic": int(classic)})
             continue
 
-        if classic:
-            solver_pts = slice_level_pts
-            grant = 0.0
-        else:
-            need = max(0.0, share * solver_base - slice_surv)
-            skey = s_handle.lower()
-            rem = max(0.0, solver_base_cap - person_base_used.get(skey, 0.0))
-            grant = min(need, rem)
+        skey = s_handle.lower()
+        grant = 0.0
+        if not classic:
+            remaining = max(0.0, solver_base_cap - person_base_used.get(skey, 0.0))
+            grant = min(max(0.0, solver_base - surv), remaining)
             person_base_used[skey] = person_base_used.get(skey, 0.0) + grant
-            solver_pts = slice_surv + grant
-
-        solver_pts_acc[pid] = solver_pts_acc.get(pid, 0.0) + solver_pts
-        solver_bonus_acc[pid] = solver_bonus_acc.get(pid, 0.0) + grant
-        item["solver_points"] = _num(solver_pts_acc[pid])
-        if solver_bonus_acc[pid] > 0:
-            item["solver_bonus"] = _num(solver_bonus_acc[pid])
-        if rec_row is not None:
-            rec_row["points"] = _num(solver_pts)
+        solver_pts = surv + grant
+        item["solver_points"] = _num(solver_pts)
+        if grant:
+            item["solver_bonus"] = _num(grant)
 
         if not is_bot:
-            p_prob_key = (s_handle.lower(), pid)
-            first_for_person = p_prob_key not in seen_person_probs
-            seen_person_probs.add(p_prob_key)
-            p_counts = {kind: 1, "classic": int(classic)} if first_for_person else {}
-            solvers.add(s_handle, solver_pts, badges=closer_attr.badges(), **p_counts)
+            solvers.add(s_handle, solver_pts, badges=closer_attr.badges(), **{kind: 1, "classic": int(classic)})
             totals["attack"]["ai" if closer_attr.is_ai else "human"] += solver_pts
 
-        s_pairs = bot_pairs if is_bot else attr_pairs(closer_attr)
-        if s_pairs:
-            k = len(s_pairs)
-            seen_m: Set[str] = set()
-            seen_h: Set[str] = set()
-            for h, m in s_pairs:
-                if is_scored_model(m):
-                    mkey = _model_key(m) or m.lower()
-                    if classic:
-                        m_pts = slice_level_pts / k
-                    else:
-                        m_surv = slice_surv / k
-                        m_need = max(0.0, (share * solver_base) / k - m_surv)
-                        m_rem = max(0.0, solver_base_cap - model_base_used.get(mkey, 0.0))
-                        m_grant = min(m_need, m_rem)
-                        model_base_used[mkey] = model_base_used.get(mkey, 0.0) + m_grant
-                        m_pts = m_surv + m_grant
-                    mrow = model_row(m)
-                    mrow["points"] += m_pts
-                    if mkey not in seen_m:
-                        seen_m.add(mkey)
-                        if (mkey, pid) not in seen_model_probs:
-                            seen_model_probs.add((mkey, pid))
-                            mrow["solved"] += 1
-                            mrow[kind] += 1
-                            mrow["classic"] += int(classic)
-                if h:
-                    hkey = _model_key(h) or h.lower()
-                    if classic:
-                        h_pts = slice_level_pts / k
-                    else:
-                        h_surv = slice_surv / k
-                        h_need = max(0.0, (share * solver_base) / k - h_surv)
-                        h_rem = max(0.0, solver_base_cap - harness_base_used.get(hkey, 0.0))
-                        h_grant = min(h_need, h_rem)
-                        harness_base_used[hkey] = harness_base_used.get(hkey, 0.0) + h_grant
-                        h_pts = h_surv + h_grant
-                    hrow = harness_row(h)
-                    hrow["points"] += h_pts
-                    if hkey not in seen_h:
-                        seen_h.add(hkey)
-                        if (hkey, pid) not in seen_harness_probs:
-                            seen_harness_probs.add((hkey, pid))
-                            hrow["solved"] += 1
-                            hrow[kind] += 1
-                            hrow["classic"] += int(classic)
+        pairs = bot_pairs if is_bot else attr_pairs(closer_attr)
+        for row_for, col in ((harness_row, 0), (model_row, 1)):
+            for name, amount in credit_shares(pairs, col, solver_pts).items():
+                row = row_for(name)
+                row["points"] += amount
+                row["solved"] += 1
+                row[kind] += 1
+                row["classic"] += int(classic)
 
     for side in totals.values():
         for k in side:
@@ -1141,7 +1075,8 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             institutions.append(aff)
 
     return {
-        "schema": 2,
+        "schema": 3,
+        "speedup_boards": speedup_boards.ranked(),
         "as_of": format_iso(now),
         "revision": head_revision(repo_root),
         "problems": problems,

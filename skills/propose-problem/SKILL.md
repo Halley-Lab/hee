@@ -37,8 +37,7 @@ Record the reasoning effort used for this role. Use `unavailable` when hidden. D
      - **Prefer deterministic `MODE = "minimize"` / `"maximize"`** (e.g. oracle/matvec call count, iteration count, or
        error under a fixed budget) whenever possible instead of noisy wall-clock timing.
      - **If wall-clock `MODE = "speedup"` is genuinely required**: **omit `TARGET`** from `task.py` (`speedup` tasks are
-       target-free benchmarks where record holders share 2 points by doublings contributed (`>= 1.5x` per step)
-       and proposers earn 1 pt once for the first independent record), ensure public baseline batch runtime is
+       target-free benchmarks with a separate leaderboard for verified gains of `>= 1.5x`), ensure public baseline batch runtime is
        `>= 250 ms`, write `baseline.py` as clean vectorized reference code, and ensure genuine algorithmic speedup
        headroom exists (new `speedup` PRs require **2 maintainer approvals**).
        If the new round inherits an open speedup champion, copy its current `solution.py` to `baseline.py`
