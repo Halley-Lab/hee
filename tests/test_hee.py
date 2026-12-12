@@ -2901,6 +2901,37 @@ def solve(inp):
             self.assertFalse(ok)
             self.assertIn("closed", reason)
 
+    def test_speedup_pool_is_conserved_when_a_result_is_split(self) -> None:
+        # All three histories lead to 16x. Neither splitting across PRs nor changing
+        # hands increases total points. A repeat contributor keeps every share.
+        for gains, expected in [
+            ([16], {"@carol": 2}),
+            ([2, 8], {"@carol": 0.5, "@dave": 1.5}),
+            ([2, 2, 2, 2], {"@carol": 0.5, "@dave": 1.5}),
+        ]:
+            with self.subTest(gains=gains), tempfile.TemporaryDirectory() as tmp:
+                repo = GitRepo(Path(tmp))
+                repo.add_problem("speed-pool", OPT_MIN_README, "task.py", OPT_SPEED_TASK)
+                repo.write("problems/speed-pool/baseline.py", OPT_SPEED_BASE)
+                repo.commit("open", "2026-03-01T00:00:00Z")
+                prior = 1
+                for i, gain in enumerate(gains):
+                    solver = "@dave" if i else "@carol"
+                    source = OPT_SPEED_FAST.replace("@carol", solver) + f"\n# step {i}\n"
+                    repo.write("problems/speed-pool/solution.py", source)
+                    record = {"id": "speed-pool", "effective_speedup": prior * gain}
+                    if i:
+                        record.update(incumbent_speedup=prior, improvement_over_incumbent=gain)
+                    repo.commit("win\n\nHEE-Speedup-Record: " + json.dumps(record), f"2026-03-0{i+2}T00:00:00Z")
+                    prior *= gain
+                snap = load_arena_snapshot(repo.root, as_of="2026-03-10")
+                item = by_id(snap, "speed-pool")
+                self.assertEqual((item["solver_pool"], item["solver_points"], item["proposer_points"]), (2, 2, 1))
+                self.assertEqual(item["stage"], "candidate")
+                self.assertAlmostEqual(sum(m["share"] for m in item["speedup_records"]), 1.0)
+                self.assertEqual(board(snap["solvers"]), expected)
+                self.assertEqual(board(snap["proposers"]), {"@alice": 1})
+
     def test_king_of_the_hill_speedup_lifecycle_review_triage_scoring_time_travel_and_site(self) -> None:
         from hee.site import build_static_site
         from hee.triage import triage as run_triage, verify_optimize_closing_static
@@ -3023,14 +3054,15 @@ def solve(inp):
             repo.write("problems/spd-relay/solution.py", carol_champ1)
             repo.commit(f"{subj_1}\n\n{body_1}", when="2026-03-05T00:00:00Z")
 
-            # A weaker baseline changes solver credit and candidate eligibility, never first-record proposer credit.
-            for speed, stage in [(2, "candidate"), (9.999, "candidate"), (10, ""), (16, "")]:
+            # The first gain has no effect on candidacy or proposer credit.
+            for speed in (2, 9.999, 10, 10.001, 16, 100):
                 overrides = [{"id": "spd-relay", "effective_speedup": speed}]
                 with mock.patch("hee.arena.load_speedup_overrides", return_value=overrides):
                     early = by_id(load_arena_snapshot(repo.root, as_of="2026-03-05T12:00:00Z"), "spd-relay")
-                    self.assertEqual("candidate_at" in early, speed < 10)
+                    self.assertIn("candidate_at", early)
+                    self.assertEqual(early["solver_points"], 2)
                     later = by_id(load_arena_snapshot(repo.root, as_of="2026-03-07T00:00:00Z"), "spd-relay")
-                    self.assertEqual((later["stage"], later["points"], later["status"]), (stage, 1, "open"))
+                    self.assertEqual((later["stage"], later["points"], later["status"]), ("candidate", 1, "open"))
 
             # Accept into benchmark on Day 6, plus a metadata-only attribution backfill commit on Day 7 (no trailer!):
             repo.write(
@@ -3048,10 +3080,10 @@ def solve(inp):
             self.assertEqual((p_mid["status"], p_mid["stage"]), ("open", "benchmark"))
             self.assertEqual((p_mid["best_speedup"], p_mid["doublings"], p_mid["next_target_speedup"]), (4.0, 2.0, 6.0))
             self.assertEqual(len(p_mid["speedup_records"]), 1)
-            self.assertEqual((p_mid["points"], p_mid["solver_points"]), (1, 4))
+            self.assertEqual((p_mid["points"], p_mid["solver_points"]), (1, 2))
             self.assertEqual(board(snap_mid["proposers"]), {"@alice": 1, "@frank": 1})
-            self.assertEqual(board(snap_mid["solvers"]), {"@carol": 4})
-            self.assertEqual(board(snap_mid["models"]), {"gpt-6.2-astra (xhigh)": 4})
+            self.assertEqual(board(snap_mid["solvers"]), {"@carol": 2})
+            self.assertEqual(board(snap_mid["models"]), {"gpt-6.2-astra (xhigh)": 2})
 
             # Static site build copies `problems/spd-relay/solution.py` so challengers can inspect the current champion!
             site_dir = Path(tmp) / "site-open"
@@ -3169,24 +3201,24 @@ def solve(inp):
             repo.commit(f"Beat spd-relay champion (#102)\n\n{body_2}", when="2026-03-11T02:00:00Z")
 
             # Final snapshot at Day 25: the 48x estimate assumes identical conditions.
-            # Carol keeps 4 pts (2 doublings), Dave earns 2 * log2(32/4) = 6 pts (total 10 solver pts),
-            # Alice & Frank earn 1 + log2(8) = 4 points each.
+            # Carol and Dave split 2 points in proportion to their 2 and 3 doublings.
+            # Alice and Frank keep 1 point each.
             snap_end = load_arena_snapshot(repo.root, as_of="2026-03-26T00:00:00Z")
             p_end = by_id(snap_end, "spd-relay")
             self.assertEqual((p_end["status"], p_end["stage"], p_end["solver"]), ("open", "benchmark", "@dave"))
             self.assertEqual((p_end["best_speedup"], p_end["doublings"], p_end["next_target_speedup"]), (32.0, 5.0, 48.0))
-            self.assertEqual((p_end["points"], p_end["solver_points"]), (4, 10))
+            self.assertEqual((p_end["points"], p_end["solver_points"]), (1, 2))
             self.assertEqual(len(p_end["speedup_records"]), 2)
-            self.assertEqual(board(snap_end["proposers"]), {"@alice": 4, "@frank": 4})
-            self.assertEqual(board(snap_end["solvers"]), {"@dave": 6, "@carol": 4})
+            self.assertEqual(board(snap_end["proposers"]), {"@alice": 1, "@frank": 1})
+            self.assertEqual(board(snap_end["solvers"]), {"@dave": 1.2, "@carol": 0.8})
             self.assertEqual(
                 board(snap_end["models"]),
-                {"claude-opus-4-6 (high)": 6, "gpt-6.2-astra (xhigh)": 4},
+                {"claude-opus-4-6 (high)": 1.2, "gpt-6.2-astra (xhigh)": 0.8},
             )
             self.assertIn("Stanford University", snap_end["institutions"])
             self.assertIn("ETH Zurich", snap_end["institutions"])
 
-            for effective, incumbent, gain, points in [(3.2, 1.6, 2, 2), (52.51, 34.439, 1.525, 1.22)]:
+            for effective, incumbent, gain, points in [(3.2, 1.6, 2, 0.67), (52.51, 34.439, 1.525, 0.47)]:
                 adjustment = [{"id": "spd-relay", "effective_speedup": effective, "incumbent_speedup": incumbent,
                                "improvement_over_incumbent": gain}]
                 with mock.patch("hee.arena.load_speedup_overrides", return_value=adjustment):
@@ -3201,11 +3233,11 @@ def solve(inp):
             )
             self.assertTrue(ok_after)
 
-            # Historical `--as-of` time-travel back to Day 8 reconstructs @carol's 4x record (4 pts) and 1 proposer point.
+            # Historical `--as-of` time-travel back to Day 8 reconstructs @carol's 4x record (2 pts) and 1 proposer point.
             snap_back = load_arena_snapshot(repo.root, as_of="2026-03-09T00:00:00Z")
             p_back = by_id(snap_back, "spd-relay")
             self.assertEqual((p_back["status"], p_back["best_speedup"], p_back["points"]), ("open", 4.0, 1))
-            self.assertEqual(board(snap_back["solvers"]), {"@carol": 4})
+            self.assertEqual(board(snap_back["solvers"]), {"@carol": 2})
 
 
 if __name__ == "__main__":

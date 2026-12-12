@@ -1,6 +1,6 @@
 # Scoring
 
-Points belong to a problem, and everyone who made it is credited with that number. A formalized original problem
+Points belong to a problem, and everyone who made it is credited with that number. An original problem outside the speedup track
 earns **a point a day for its first 5 days (capped at 5 points, tier 1, until accepted into the benchmark)**; once a
 maintainer accepts the problem into the benchmark (`hee accept`), its points unlock the higher steps, worth `n` points
 from day `n`:
@@ -20,39 +20,48 @@ The tier is how long the problem survived; for an open problem it is the tier re
 | Problem | Proposer and formalizer | Solver |
 | --- | --- | --- |
 | **Original** *(Lean, Python, `minimize` / `maximize`)* | the problem's survival points (1-pt floor, 5-pt bonus cap) | the problem's survival points when closed (1-pt floor, 5-pt bonus cap) |
-| **Original** *(`MODE = "speedup"`)* | 1 pt for the first record, +1 per later doubling (5 max) | `+2.0 · log₂(gain)` pts per `≥ 1.5×` record step (`+2 pts` per `2×` doubling, up to 50 pts) |
+| **Original** *(`MODE = "speedup"`)* | 1 pt once for the first independent record | 2 pts per problem shared by all record holders in proportion to their doublings |
 | **Classic** *(known open problem)* | 0 | 20 or 50 by difficulty level |
 
 ## King-of-the-Hill speedup scoring (`MODE = "speedup"`)
 
-Wall-clock speedup challenges (`MODE = "speedup"`) have **no fixed `TARGET`**. Instead, `baseline.py` starts as the `1.0×` initial reference and the problem runs as an open-ended **King-of-the-Hill ($\log_2$ doubling) arena**:
+**Each speedup problem has 2 solver points in total.** The first verified record holds both points.
+After every new record, the same 2 points are divided among all record holders in proportion to the
+doublings each contributed. A solver who improves their own record keeps their earlier contributions.
 
-- **No arbitrary target & `≥ 1.5×` record steps.** Let $S_{\text{eff}}$ be a candidate `solution.py`'s median single-threaded speedup over `baseline.py` on holdout cases (for tasks with `TIMING_GROUPS`, the bottleneck across pooled and all timing groups: $S_{\text{eff}} = \min(S_{\text{pooled}}, \min_g S_g)$). The first verified submission achieving **$S_{\text{eff}} \ge 1.5\times$** merges automatically and becomes the current champion. Because there is no closing `TARGET`, the benchmark remains **Open**: any later solver whose `solution.py` beats the current champion by **`>= 1.5×`** in 3-way interleaved rounds on the same CI runner ($S_{\text{eff, new}} / S_{\text{eff, inc}} \ge 1.5$) replaces `problems/<id>/solution.py` and becomes the new champion.
-- **Solver points.** Each accepted record earns `2 × log₂(gain)` points, up to 50 total per problem. The first gain
-  is the effective speedup over the baseline. Later gains compare the candidate to the incumbent **in the same run**.
-  For example, a 52.51× candidate against a re-timed 34.439× champion earns `2 × log₂(1.525) = 1.22` points,
-  even if the champion previously measured 52.015× on another runner. The site displays each run’s measured speedup.
-  Cumulative doublings sum the individual steps. Legacy records without head-to-head timings use the previous
-  recorded ratio. The JSON field `next_target_speedup` is an estimate. The binding threshold is `required_gain`.
-- **Proposer and formalizer points.** Unchallenged tasks receive the usual base floor and accrue no time points.
-  The first independent record earns a fixed 1 point, whether the baseline was beaten by 2× or 16×.
-  Every later head-to-head doubling adds 1 point, including fractional doublings, up to 5 points total.
-  For example, after the first record, two successive 2× improvements bring the proposer to 3 points.
-  Both scoring rules apply when replaying existing records.
-- **Review and round changes.** Only open speedup tasks below 10× measured effective speedup qualify for the
-  five-day candidate queue. Crossing 10× leaves the competition open and preserves previous maintainer decisions.
+For example, Alice beats the baseline by 2× (one doubling). Bob then beats Alice by 8× (three doublings).
+Alice now holds 0.5 points and Bob holds 1.5. Going straight to 16× or submitting four successive 2× gains
+also distributes exactly 2 points. A slower starting baseline cannot increase the total award.
+
+- **Set a record.** A speedup task has no fixed target. Beat the baseline by at least 1.5×. After the first
+  record, also beat the current champion by at least 1.5×. CI re-times the baseline, champion and candidate
+  together on the same runner. The effective speedup is the median over holdout rounds, taking the minimum
+  across the pooled result and every timing group. The benchmark stays open after each record.
+- **Calculate shares.** The first gain is the effective speedup over the baseline. Each later gain divides
+  the candidate’s effective speedup by the champion’s **on that run**. A record’s share is
+  `2 × log₂(gain) / sum of all records’ log₂(gain)`. Fractional doublings count. Totals use unrounded shares.
+  Historical snapshots use only the records available at that time. Legacy entries missing same-run
+  comparisons use the previous recorded ratio. In the JSON, `next_target_speedup` is an estimate and
+  `required_gain` is the threshold.
+- **Proposer and formalizer points.** An unchallenged task receives only the ordinary capped base floor and
+  accrues no time points. The first independent record replaces that floor with a fixed 1 point for each role.
+  Further improvements, the initial baseline speed and the number of submissions never increase this award.
+- **Review and round changes.** Every original speedup task still open after five days qualifies for review.
+  Maintainers consider the research value and remaining challenge, regardless of the measured speedup.
   When a new round formally takes over with `SUPERSEDES` and the current champion as its baseline, the old round
   keeps its records and stops accepting submissions. A version suffix alone has no effect.
 - **Trusted CI measurement.** Speedup ratios are never typed by contributors: the isolated `Referee` CI workflow benchmarks `solution.py` and uploads a verified verdict artifact, which `Triage` validates and stamps as an `HEE-Speedup-Record` JSON trailer in the squash-merge commit on `main` (with `maintainers/speedups.json` available for historical backfills and maintainer-verified GPU runs).
 
-- **Clock.** Starts when `problem.lean`, `problem.py`, or `task.py` + `baseline.py` is merged into `main` and stops when the first valid closing
+## General rules
+
+- **Clock.** For ordinary original problems, the survival clock starts when `problem.lean`, `problem.py`, or `task.py` + `baseline.py` is merged into `main` and stops when the first valid closing
   file is merged. Times are git merge times, the same on the command line and on the website; nothing typed into a
   file counts.
 - **1-point base floor & 5-point bonus cap.** Every formalized original problem starts with a **1-point** base floor
   (shown as `1 pts · base` during its first 24 hours) so neither proposers nor fast solvers sit at `0` points. Only the
   subsidy `max(0, 1 - survival_points)` counts against each person's, AI model's, and harness's **5-point** base-bonus
-  cap (tracked separately for proposing and solving); once a problem survives 24 hours (`>= 1` survival point), it
-  consumes `0` bonus cap.
+  cap (tracked separately for proposing and solving); once a non-speedup problem survives 24 hours (`>= 1` survival point), it
+  consumes `0` bonus cap. The solver floor never applies to speedup shares.
 - New AI contributions record reasoning effort. The optional primary model and run parameters support analysis. All models receive their usual share of points. [Run disclosure format and exceptions](contributing.md#model-run-disclosure)
 - **Mandatory `harness` & `model` attribution.** Every new pull request must declare either `agent: human`
   (`AGENT = "human"`, only if zero AI was used) or disclose each harness/model pair in `runs` or separate `harness` and `model` fields (`HARNESS` / `MODEL` in
@@ -80,10 +89,10 @@ trivial variants are merged into the earlier problem or voided.
 
 | Stage | When |
 | --- | --- |
-| **Candidate** | an original problem has stayed open for 5 days (speedup tasks must also be below 10×) |
-| **Benchmark** | a maintainer has reviewed the candidate once and accepted it (`hee accept`); unlocks `10 · 20 · 30 · 50` points while open |
+| **Candidate** | an original problem has stayed open for 5 days |
+| **Benchmark** | a maintainer has reviewed the candidate once and accepted it (`hee accept`); unlocks higher survival tiers on non-speedup tasks |
 | **Dataset** | an accepted problem has been solved, with its machine-checked solution |
-| **Shelved** | a reviewed candidate was not admitted into the benchmark (`hee shelve`); stays open for solving, capped at 5 points (tier 1) unless later accepted |
+| **Shelved** | a reviewed candidate was not admitted into the benchmark (`hee shelve`); stays open for solving, with survival credit capped at 5 points unless later accepted |
 
 The review checks four things: the statement means something, the formal file says what the README says, the
 closing rule is sound (and, for optimization tasks, semantically attainable), and the problem is original. It may

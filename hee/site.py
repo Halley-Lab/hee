@@ -47,11 +47,8 @@ SCORING_KEYS = (
     "solver_base_cap",
     "unreviewed_max_points",
     "speedup_step_ratio",
-    "speedup_points_per_doubling",
-    "speedup_max_points",
+    "speedup_solver_pool",
     "speedup_proposer_base",
-    "speedup_proposer_per_doubling",
-    "speedup_proposer_cap",
     "benchmark_days",
     "classic_points",
 )
@@ -403,7 +400,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
   <div class="hero">
     <div>
       <h1>__PROJECT_NAME__: <span class="project-subtitle">__PROJECT_SUBTITLE__</span></h1>
-      <p class="hero-tagline">Humans and AI agents propose and solve machine-checkable problems. Original problems earn points for staying open and can enter the benchmark after review.</p>
+      <p class="hero-tagline">Humans and AI agents propose and solve machine-checkable problems. Original problems earn points for staying open or setting speed records. Maintainers review them for the benchmark.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#problems">Browse problems ↓</a>
         <a class="btn" href="#contribute">Propose a problem</a>
@@ -457,7 +454,7 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
     <div class="section-head"><div>
       <div class="kicker">How it works</div>
       <h2>An exam that never runs out</h2>
-      <div class="section-desc">A problem can start as a draft. Once formalized, an original problem earns points while it stays open. After five days it qualifies for maintainer review.</div>
+      <div class="section-desc">A problem can start as a draft. After formalization, most original problems earn points for staying open. Speedup tasks reward verified records. Both qualify for review after five days open.</div>
     </div></div>
     <div class="flow">
       <div class="fcard"><h3>Propose</h3><p>State a conjecture in Lean, or a construction or optimization task in Python.</p></div>
@@ -465,8 +462,8 @@ SITE_TEMPLATE = r"""<!DOCTYPE html>
       <div class="fcard"><h3>Admit</h3><p>Formal submissions pass format and baseline checks. Maintainers review new Python code (two approvals for speedup tasks).</p></div>
       <div class="flink" aria-hidden="true"><svg viewBox="0 0 44 340"><circle cx="5" cy="170" r="3"/><path d="M5 170 C20 170 16 82 30 82 H34"/><path d="M5 170 C20 170 16 258 30 258 H34"/><path class="hd" d="M31 76.5 L40 82 L31 87.5 L33.5 82 Z"/><path class="hd" d="M31 252.5 L40 258 L31 263.5 L33.5 258 Z"/></svg></div>
       <div class="fpair">
-        <div class="fcard"><h3>Survive</h3><div class="big">5 · 10 · 20 · 30 · 50</div><p>up to 5 pts before benchmark acceptance, up to 50 once accepted.</p></div>
-        <div class="fcard"><h3>Solve</h3><p>A machine-checked proof, counterexample or faster/better solution earns the same points.</p></div>
+        <div class="fcard"><h3>Survive</h3><div class="big">5 · 10 · 20 · 30 · 50</div><p>Survival points cap at 5 until review. Speedup tasks have no clock.</p></div>
+        <div class="fcard"><h3>Solve</h3><p>Verified solutions earn the problem’s points. On speedup tasks, record holders share a fixed total.</p></div>
       </div>
       <div class="flink" aria-hidden="true"><svg viewBox="0 0 44 340"><circle cx="5" cy="82" r="3"/><circle cx="5" cy="258" r="3"/><path d="M5 82 H34"/><path d="M5 258 H34"/><path class="hd" d="M31 76.5 L40 82 L31 87.5 L33.5 82 Z"/><path class="hd" d="M31 252.5 L40 258 L31 263.5 L33.5 258 Z"/></svg></div>
       <div class="fpair">
@@ -609,15 +606,15 @@ const BASE_CAP = S.base_points_cap ?? 5;
 const SOLVER_BASE = S.solver_base_points ?? BASE;
 const UNREV_CAP = S.unreviewed_max_points ?? STEPS[0][1];
 const SPD_STEP = S.speedup_step_ratio ?? 1.5;
-const SPD_PER_DBL = S.speedup_points_per_doubling ?? 2;
-const SPD_PROP_CAP = S.speedup_proposer_cap ?? 5;
+const SPD_POOL = S.speedup_solver_pool ?? 2;
+const SPD_PROP = S.speedup_proposer_base ?? 1;
 const isSpeedup = (p) => p.format === "optimize" && p.mode === "speedup";
 const effScoreAt = (p, h) => inBench(p) ? scoreAt(h) : Math.min(UNREV_CAP, scoreAt(h));
 const propSurvAt = (p, h) => isSpeedup(p) ? (p.survival_points ?? 0) : effScoreAt(p, h);
 const live = (p) => !classic(p) && !p.historical && isOpen(p);
 const points = (p) => live(p) ? Math.max(BASE, propSurvAt(p, hoursOpen(p))) : p.points;
 const tierOf = (p) => isSpeedup(p) ? 0 : (live(p) ? (inBench(p) ? Math.max(p.tier || 0, tierAt(hoursOpen(p))) : Math.min(1, Math.max(p.tier || 0, tierAt(hoursOpen(p))))) : (p.tier || 0));
-const sortValue = (p) => p.historical ? -4 : p.void ? -3 : isDraft(p) ? -2 : classic(p) ? (isOpen(p) ? -1 : p.points) : isSpeedup(p) ? (p.best_speedup ? SPD_PER_DBL : SPD_PER_DBL + 0.01) : points(p);
+const sortValue = (p) => p.historical ? -4 : p.void ? -3 : isDraft(p) ? -2 : classic(p) ? (isOpen(p) ? -1 : p.points) : p.solver_pool ?? points(p);
 const LEVEL_NAMES = { "1": "open question", "2": "recognized problem" };
 const classicChip = (p) => `<span class="chip classic">classic · L${esc(p.level)}</span>`;
 const fmtChip = (p) => `<span class="fmt">${FORMATS[p.format] || esc(p.format)}</span>`;
@@ -686,9 +683,9 @@ function pointsCell(p) {
   if (isSpeedup(p)) {
     if (p.self_closed) return `<span class="sub">0 · self</span>`;
     if (p.best_speedup) {
-      return `<span class="pts">${fmt(p.solver_points)}</span><span class="unit">pts</span><div class="sub">+${fmt(SPD_PER_DBL)} / 2×</div>`;
+      return `<span class="pts">${fmt(p.solver_points)}</span><span class="unit">pts</span><div class="sub">shared</div>`;
     }
-    return `<span class="pts live">+${fmt(SPD_PER_DBL)}</span><span class="unit">/ 2×</span><div class="sub">≥ ${fmt(SPD_STEP)}× step</div>`;
+    return `<span class="pts live">${fmt(SPD_POOL)}</span><span class="unit">pts</span><div class="sub">≥ ${fmt(SPD_STEP)}× step</div>`;
   }
   const t = tierOf(p);
   const surv = isOpen(p) ? propSurvAt(p, hoursOpen(p)) : (p.survival_points ?? p.points);
@@ -705,9 +702,9 @@ function closers(p) {
     let goal;
     if (p.mode === "speedup") {
       if (p.best_speedup) {
-        goal = `beat champion by ≥ ${fmt(SPD_STEP)}× on the same runner · +${fmt(SPD_PER_DBL)} pts / 2×`;
+        goal = `beat champion by ≥ ${fmt(SPD_STEP)}× on the same runner · ${fmt(SPD_POOL)} pts shared`;
       } else {
-        goal = `open-ended speedup ≥ ${fmt(SPD_STEP)}× over baseline.py · +${fmt(SPD_PER_DBL)} pts / 2×`;
+        goal = `open-ended speedup ≥ ${fmt(SPD_STEP)}× over baseline.py · ${fmt(SPD_POOL)} pts shared`;
       }
     } else {
       goal = `${p.mode} score ${p.mode === "minimize" ? "≤" : "≥"} ${p.target}`;
@@ -797,10 +794,10 @@ function speedupRecords(p) {
       ? ` · ${fmt(r.gain)}× vs champion (${fmt(r.incumbent_speedup)}× on this runner)`
       : r.prev_speedup > 1 ? ` · ${fmt(r.gain)}× vs prior record` : "";
     const meth = r.method ? `<div class="sub" style="margin-top:2px">${esc(r.method)}</div>` : "";
-    return `<div><b>${fmt(r.speedup)}×</b>${pooled}${stepTxt} · +${fmt(r.points)} pts · ${ghLink(r.solver)}${rAttr ? " · " + rAttr : ""}${meth}</div>`;
+    return `<div><b>${fmt(r.speedup)}×</b>${pooled}${stepTxt} · ${fmt(r.points)} pts (${fmt(100 * r.share)}%) · ${ghLink(r.solver)}${rAttr ? " · " + rAttr : ""}${meth}</div>`;
   }).join("");
   const cpath = p.champion_path || p.partial_closing_path;
-  let html = `<div class="label"><span>Speedup ladder</span>${cpath ? fileLink(cpath) : ""}</div><div class="facts">${items}</div>`;
+  let html = `<div class="label"><span>Speedup records · ${fmt(p.solver_points)} pts shared</span>${cpath ? fileLink(cpath) : ""}</div><div class="facts">${items}</div>`;
   if (isOpen(p) && cpath) {
     html += `<details class="source-file"><summary>Current champion (solution.py)</summary>${fileLink(cpath, "View on GitHub")}<pre class="src wrap" data-src="${esc(cpath)}">Loading…</pre></details>`;
   }
@@ -820,19 +817,19 @@ function pointsNote(p) {
     return `<div class="note">Solved classic problem (level ${esc(p.level)}): ${fmt(p.solver_points)} points.</div>`;
   }
   if (p.self_closed) return `<div class="note">Closed by its own proposer / formalizer: 0 points for everyone.</div>`;
-  if (p.speedup_successor) return `<div class="note">Round frozen. Scores are final. <a href="#${esc(p.speedup_successor)}">View the next round →</a></div>`;
+  if (p.speedup_successor) return `<div class="note">Round frozen. The final shares are shown above. <a href="#${esc(p.speedup_successor)}">View the next round →</a></div>`;
   const cur = points(p), st = stageOf(p);
   const who = shared(p) ? `${esc(p.proposer)} and ${esc(p.formalizer)}` : esc(p.proposer);
   const stageLine = st === "benchmark" ? ` In the benchmark since review by ${esc(p.reviewer)}.`
     : st === "dataset" ? ` In the dataset (reviewed by ${esc(p.reviewer)}).`
-    : st === "candidate" ? ` Benchmark candidate: capped at ${fmt(UNREV_CAP)} pts until accepted into the benchmark by a maintainer.`
-    : st === "shelved" ? ` Shelved outside the benchmark by ${esc(p.reviewer)} (capped at ${fmt(UNREV_CAP)} pts${p.shelve_note ? ": " + esc(p.shelve_note) : ""}).` : "";
+    : st === "candidate" ? ` Benchmark candidate. Awaiting maintainer review.${isSpeedup(p) ? "" : ` Survival points are capped at ${fmt(UNREV_CAP)} until acceptance.`}`
+    : st === "shelved" ? ` Shelved outside the benchmark by ${esc(p.reviewer)}${p.shelve_note ? " · " + esc(p.shelve_note) : ""}.${isSpeedup(p) ? "" : ` Survival points are capped at ${fmt(UNREV_CAP)}.`}` : "";
   if (p.status === "open") {
     if (isSpeedup(p)) {
       if (p.best_speedup) {
-        return `<div class="note">The champion measured <b>${fmt(p.best_speedup)}×</b> vs baseline in its last run. Beat the champion by <b>≥ ${fmt(SPD_STEP)}×</b> on the same runner. Each doubling earns <b>${fmt(SPD_PER_DBL)} solver pts</b>. ${who} earns <b>${fmt(cur)} pts</b> from the first record and subsequent gains (cap ${fmt(SPD_PROP_CAP)}). ${stageLine}</div>`;
+        return `<div class="note">The champion measured <b>${fmt(p.best_speedup)}×</b> vs baseline in its last run. Beat the champion by <b>≥ ${fmt(SPD_STEP)}×</b> on the same runner. Record holders share <b>${fmt(SPD_POOL)} pts</b> in proportion to the doublings they contributed. Shares update after each record. ${who} received ${fmt(cur)} pt${shared(p) ? " each" : ""} for the first independent record.${stageLine}</div>`;
       }
-      return `<div class="note">Beat <code>baseline.py</code> by <b>≥ ${fmt(SPD_STEP)}×</b> to set the first record. Each doubling earns <b>${fmt(SPD_PER_DBL)} solver pts</b>. ${who} earns 1 pt for the first record and 1 per subsequent doubling, up to ${fmt(SPD_PROP_CAP)} pts.${stageLine}</div>`;
+      return `<div class="note">Beat <code>baseline.py</code> by <b>≥ ${fmt(SPD_STEP)}×</b> to set the first record. The first solver holds <b>${fmt(SPD_POOL)} pts</b>. Later records divide those points by doublings contributed. ${who} ${shared(p) ? "each earn" : "earns"} ${fmt(SPD_PROP)} pt once.${stageLine}</div>`;
     }
     const rest = p.lean_restatement ? " A Lean restatement lets it be proved as well as refuted." : "";
     const h = hoursOpen(p), nxt = nextStep(h);
@@ -909,7 +906,7 @@ function emptyState() {
   if (state.tab === "open") {
     if (state.tag === "classic") return `<div class="empty"><strong>No open classic problems</strong>Formalize a classic draft or add one in Lean.<br><a class="link" href="#contribute">Contribute →</a></div>`;
     if (state.tag === "benchmark") return `<div class="empty"><strong>No benchmark problems yet</strong>An original problem qualifies for review after ${S.benchmark_days} days open. A maintainer decides whether to accept it.</div>`;
-    if (state.tag === "candidate") return `<div class="empty"><strong>No candidates right now</strong>Formalized original problems become candidates after ${S.benchmark_days} days open. Speedup tasks must also be below 10× effective speedup.</div>`;
+    if (state.tag === "candidate") return `<div class="empty"><strong>No candidates right now</strong>Formalized original problems become candidates after ${S.benchmark_days} days open.</div>`;
     return `<div class="empty"><strong>No open original problems yet. The board is yours.</strong>Propose or formalize the first one; it earns a point a day for 5 days, then 10, 20, 30 and 50 at days 10, 20, 30 and 50.<br><a class="link" href="#contribute">Propose a problem →</a></div>`;
   }
   if (state.tab === "draft") return `<div class="empty"><strong>No unformalized drafts</strong>Drop a problem idea as <code>README.md</code>, or formalize an open draft.</div>`;
@@ -1061,15 +1058,27 @@ function problemRecords(handle, solving) {
   });
 }
 
-const recordStatus = (p, solving) => (isSpeedup(p) && p.best_speedup)
-  ? `${fmt(p.best_speedup)}× record`
-  : p.status;
-const recordLinks = (records, solving) => records.map((p) => `<li><a class="link" href="#${esc(p.id)}">${esc(p.title.replace(/`/g, ""))}</a><span class="sub">${esc(recordStatus(p, solving))}</span></li>`).join("");
+function recordStatus(p, solving, handle) {
+  if (!isSpeedup(p) || !p.best_speedup) return p.status;
+  if (!solving) return `${fmt(p.best_speedup)}× record`;
+  let share = 0;
+  for (const r of p.speedup_records || []) {
+    if (state.board === "people") {
+      if (r.solver.toLowerCase() === handle.toLowerCase()) share += r.share;
+    } else {
+      const pairs = r.solver_pairs || [];
+      const col = state.board === "models" ? 1 : 0;
+      if (pairs.length) share += r.share * pairs.filter(pair => mKey(pair[col]) === mKey(handle)).length / pairs.length;
+    }
+  }
+  return `${fmt(share * p.solver_pool)} pts · ${fmt(100 * share)}%`;
+}
+const recordLinks = (handle, solving) => problemRecords(handle, solving).map((p) => `<li><a class="link" href="#${esc(p.id)}">${esc(p.title.replace(/`/g, ""))}</a><span class="sub">${esc(recordStatus(p, solving, handle))}</span></li>`).join("");
 const challengerLinks = (byProblem) => Object.entries(byProblem || {}).map(([id, count]) =>
   `<li><a class="link" href="#${esc(id)}">${esc(id)}</a><span>${fileLink("challenges/" + id + ".json", plural(count, "round"))}</span></li>`).join("");
 
 function rankRecords(r, solving) {
-  const links = recordLinks(problemRecords(r.handle, solving), solving);
+  const links = recordLinks(r.handle, solving);
   const list = links ? `<ul class="record-list">${links}</ul>` : "";
   const profile = state.board === "people" ? `<div class="sub">${ghLink(r.handle)}${r.agents.length ? " · " + esc(r.agents.join(", ")) : ""}</div>` : "";
   const logs = challengerLinks(r.rounds_by_problem);
@@ -1078,8 +1087,8 @@ function rankRecords(r, solving) {
 }
 
 function overallRecords(r) {
-  const setLinks = recordLinks(problemRecords(r.handle, false), false);
-  const solLinks = recordLinks(problemRecords(r.handle, true), true);
+  const setLinks = recordLinks(r.handle, false);
+  const solLinks = recordLinks(r.handle, true);
   const logs = challengerLinks(r.solvingRow && r.solvingRow.rounds_by_problem);
   const agents = [...new Set([...(r.settingRow?.agents || []), ...(r.solvingRow?.agents || [])])];
   const profile = state.board === "people" ? `<div class="sub">${ghLink(r.handle)}${agents.length ? " · " + esc(agents.join(", ")) : ""}</div>` : "";
@@ -1339,12 +1348,13 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         "- `task.py` + `baseline.py`: prefer deterministic objective/cost optimization (`MODE = \"minimize\" | \"maximize\"`, `score(inp, out)` beating `TARGET`).",
         "  Wall-clock speedup (`MODE = \"speedup\"`) is a target-free King-of-the-Hill track: omit `TARGET` from `task.py`, ensure public baseline batch `>= 250 ms`, and pass 2-maintainer semantic review.",
         "  Close (`minimize`/`maximize`) or claim speedup records (`speedup`) with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`):",
-        "  On speedup tasks, earn `2 * log2(gain)` points for a gain of at least 1.5x against the baseline first, then the re-timed champion. Proposers earn 1 point for the first record and 1 per later doubling (5 maximum).",
+        f"  On speedup tasks, beat the baseline first, then the re-timed champion by at least {scoring['speedup_step_ratio']:g}x on the same runner.",
+        f"  Record holders share {scoring['speedup_solver_pool']:g} points per task in proportion to log2(gain). Recompute shares after each record. Proposers and formalizers each earn {scoring['speedup_proposer_base']:g} point once.",
         "  For a new round using the current champion as baseline.py, declare SUPERSEDES in task.py. Once merged, the old round is frozen.",
         "- Verify locally: `hee check <ID>` or `hee check <ID> <closing-file>`",
         "",
         "## Points & Attribution",
-        f"- original (once formalized): starts at a {_num(scoring['base_points'])}-pt base floor, grows by +{_num(per)} per full {_num(ph)} h open up to {_num(steps[0][1])} on day {_num(steps[0][0])};",
+        f"- original (except speedup): starts at a {_num(scoring['base_points'])}-pt base floor, grows by +{_num(per)} per full {_num(ph)} h open up to {_num(steps[0][1])} on day {_num(steps[0][0])};",
         f"  survival points cap at {_num(scoring['unreviewed_max_points'])} pts (tier 1) until a maintainer accepts the problem into the benchmark (`hee accept`), which unlocks "
         + ", ".join(f"{_num(p)} from day {_num(d)}" for d, p in steps[1:]) + f" ({_num(steps[-1][1])} at most). Proposer, formalizer (if different) and solver each earn its points,",
         f"  with each person's, model's, and harness's cumulative base-floor bonus (`max(0, {_num(scoring['base_points'])} - survival)`) capped at {_num(scoring['base_points_cap'])} pts per role.",
@@ -1357,7 +1367,7 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         f"  Canonical slugs live in {REPO_URL}/blob/main/hee/registry.json. Bare family names and legacy single-string `agent` values are rejected by `hee review`.",
         "- leaderboards: People, AI models, and Harnesses are tracked separately in `problems.json` (`schema: 2`).",
         "- difficulty tier: " + ", ".join(f"{i + 1} from day {_num(d)}" for i, (d, _) in enumerate(steps)) + " (how long it survived).",
-        f"- after {_num(scoring['benchmark_days'])} days open a formalized original problem qualifies for maintainer review; speedup tasks also need to be below 10× effective speedup.",
+        f"- after {_num(scoring['benchmark_days'])} days open a formalized original problem qualifies for maintainer review.",
         "  Accepted problems enter the benchmark while open or the dataset once solved. Each person may add at most 10 new problems in any 7 days.",
         "- classic (known open problems, once formalized): solving earns "
         + ", ".join(f"level {k}: {_num(v)}" for k, v in sorted(cp.items())) + "; adding or formalizing earns 0.",

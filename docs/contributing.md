@@ -216,8 +216,9 @@ def score(inp, out) -> float: ...   # required when MODE is "minimize" or "maxim
   isolated single-threaded subprocess across interleaved holdout rounds. New `speedup` submissions **omit `TARGET`** from
   `task.py`, must have a public baseline batch runtime **`>= 250 ms`**, and pass **2-maintainer semantic review**
   verifying that deterministic cost cannot replace timing, `baseline.py` is clean vectorized code, and genuine
-  algorithmic speedup headroom exists. Solvers earn `+2.0 * log2(same-run gain)` points per `>= 1.5x` record step
-  (`+2 pts` per `2x` doubling), while proposers earn 1 point for the first record plus 1 per later doubling (5 maximum).
+  algorithmic speedup headroom exists. Each record must improve by at least 1.5×. Record holders share 2 points
+  per task in proportion to the doublings contributed. Shares update with each record. The proposer and formalizer
+  each earn 1 point once for the first independent record. [Scoring example](scoring.md#king-of-the-hill-speedup-scoring-mode--speedup)
 - **Starting a successor round.** If you build on an existing speedup champion, set `SUPERSEDES = "previous-id"`
   in `task.py` and copy its current `solution.py` unchanged to `baseline.py`. Submit the new round separately.
   Maintainers check that the tasks belong to the same progression. Merging the new round freezes the old one.
@@ -238,7 +239,7 @@ request:
 | `problem.lean` | `proof.lean` (`theorem HEE.my_conjecture.proof : HEE.my_conjecture`) | `disproof.lean` (`theorem HEE.my_conjecture.disproof : ¬ HEE.my_conjecture`) |
 | `problem.py` (`CLAIM = "forall"`, default) | `proof.lean`, after a Lean restatement is added | `counterexample.json` (`domain(x)` True and `check(x)` False) |
 | `problem.py` (`CLAIM = "exists"`) | `witness.json` (`domain(x)` True and `check(x)` True) | `disproof.lean`, after a Lean restatement is added |
-| `task.py` + `baseline.py` | `solution.py` (`solved` when meeting `TARGET` on `minimize`/`maximize`; on `MODE = "speedup"`, open-ended King-of-the-Hill records beating `baseline.py` or the current champion by `>= 1.5x`, earning `+2.0 * log2(same-run gain)` pts) | — |
+| `task.py` + `baseline.py` | `solution.py` (`solved` when meeting `TARGET` on `minimize`/`maximize`; on `MODE = "speedup"`, open-ended King-of-the-Hill records beating `baseline.py` or the current champion by `>= 1.5x`, sharing 2 points per task by doublings contributed) | — |
 
 A Lean restatement is a `problem.lean` added to a Python problem's folder that states the same claim as
 `def HEE.<name> : Prop`. A maintainer checks that it is faithful before it merges.
