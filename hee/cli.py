@@ -108,7 +108,7 @@ FORMALIZER = "{formalizer}"
 # RUN_PARAMETERS = {{"temperature": 0.2}}  # optional example
 AGENT = "human"
 MODE = "minimize"  # prefer deterministic "minimize" / "maximize"; wall-clock "speedup" requires 2-maintainer review
-TARGET = 1.0       # TODO: set strict target for "minimize" / "maximize" (OMIT TARGET on "speedup": log2 arena, >= 250 ms batch)
+TARGET = 1.0       # TODO: set strict target for "minimize" / "maximize" (OMIT TARGET on "speedup": shared speedup points, >= 250 ms batch)
 CASES = 6
 TIME_LIMIT_S = 15.0
 
@@ -175,8 +175,8 @@ def _pts(item: Dict[str, Any]) -> str:
         if item.get("void") or item.get("self_closed"):
             return "0 pts"
         if item.get("best_speedup"):
-            return f"{item['best_speedup']:.2f}x ({item['solver_points']:g} pts)"
-        return "+2 pts/2x"
+            return f"{item['best_speedup']:.2f}x ({item['solver_points']:g} pts shared)"
+        return f"{item['solver_pool']:g} pts shared"
     if float(item.get("survival_points", item["points"])) < float(item["points"]):
         return f"base {item['points']:g} pts"
     tier = f"T{item['tier']} " if item.get("tier") else ""
@@ -209,11 +209,7 @@ def cmd_ls(args: argparse.Namespace) -> int:
         key=lambda r: (
             r["status"] == "draft",
             r["tag"] != "original",
-            -float(
-                (2.01 if not r.get("best_speedup") else 2.0)
-                if (r["status"] == "open" and r.get("mode") == "speedup")
-                else r["points"]
-            ),
+            -float(r.get("solver_pool", r["points"])),
             r["id"],
         ),
     )
@@ -253,7 +249,7 @@ def cmd_scores(args: argparse.Namespace) -> int:
     print(f"Points: {cfg['base_points']:g}-pt base floor, +{cfg['points_per_period']:g} per {cfg['period_hours']:g} h open")
     print(f"up to {steps[0][1]:g} on day {steps[0][0]:g}, then " + ", ".join(f"{p:g} from day {d:g}" for d, p in steps[1:]) + " (the most),")
     print(f"credited to proposer, formalizer and solver (up to {cfg['base_points_cap']:g} base-floor bonus pts per person/model);")
-    print(f"speedup tasks are target-free King-of-the-Hill (+{cfg['speedup_points_per_doubling']:g} pts/2x to solvers, up to {cfg['speedup_proposer_cap']:g} co-discovery pts to proposers);")
+    print(f"speedup tasks are target-free King-of-the-Hill ({cfg['speedup_solver_pool']:g} pts shared by record holders in proportion to doublings, {cfg['speedup_proposer_base']:g} pt once per task to proposers after an independent record);")
     print(f"solving a formalized classic problem earns the points of its level ({levels}).\n")
     _board("Proposers & formalizers", snap["proposers"], ["open", "closed", "formalized", "benchmark"], args.top)
     _board("Solvers", snap["solvers"], ["disproofs", "proofs", "solutions", "classic"], args.top)
@@ -368,7 +364,7 @@ def _check_all(root: Path, run_bench: bool = False) -> int:
                     raise ValueError(f"unexpected file {f.name}")
             status = f"{rec.fmt}, {rec.tag}" + (f", pre-check {rep['precheck']}" if "precheck" in rep else "")
             if rec.fmt == "optimize":
-                status += f", target {rep['target']:g}" if rep.get("target") is not None else ", log2 arena"
+                status += f", target {rep['target']:g}" if rep.get("target") is not None else ", shared speedup points"
                 if "baseline_ms" in rep:
                     status += f" (baseline {rep['baseline_ms']} ms)"
                 elif "baseline_score" in rep:

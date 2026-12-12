@@ -374,7 +374,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
     elif rec.fmt == "optimize":
         needs.add("review")
         review_tail = SPEEDUP_NOTE if rep.get("mode") == "speedup" else EXEC_NOTE
-        t_note = f", target {rep['target']:g}" if rep.get("target") is not None else ", log2 arena"
+        t_note = f", target {rep['target']:g}" if rep.get("target") is not None else ", shared speedup points"
         if rec.runtime == "gpu":
             notes.append(f"problems/{pid}: GPU optimization problem ({rep['mode']}{t_note}) passes static checks; "
                          f"needs a maintainer/GPU check ({review_tail})")
@@ -427,7 +427,7 @@ def _review_formalization(pdir, pid, added_set, records, snap, author, privilege
     elif rec.fmt == "optimize":
         needs.add("review")
         review_tail = SPEEDUP_NOTE if rep.get("mode") == "speedup" else EXEC_NOTE
-        t_note = f", target {rep['target']:g}" if rep.get("target") is not None else ", log2 arena"
+        t_note = f", target {rep['target']:g}" if rep.get("target") is not None else ", shared speedup points"
         if rec.runtime == "gpu":
             notes.append(f"problems/{pid}/{fname}: GPU optimization formalization of {pid}; needs a maintainer/GPU check ({review_tail})")
         else:

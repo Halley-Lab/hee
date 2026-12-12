@@ -76,7 +76,7 @@ def _open_problem_points(repo_root: Path, rec: Record, cfg: Dict[str, Any]) -> f
         return 0.0
     if rec.opt is not None and rec.opt.mode == "speedup":
         sp = problem_speedup_state(repo_root, rec, rev="HEAD")
-        return float(cfg.get("speedup_points_per_doubling", 2.0)) * float(sp["doublings"])
+        return float(cfg["speedup_solver_pool"]) if sp["milestones"] and not sp["closed"] else 0.0
     now = datetime.now(timezone.utc).replace(microsecond=0)
     accepted = False
     for d in load_decisions(repo_root):

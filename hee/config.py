@@ -25,15 +25,12 @@ DEFAULTS: Dict[str, Any] = {
     # Target-free King-of-the-Hill speedup scoring (`MODE = "speedup"`):
     # - Any verified `solution.py` beating `baseline.py` (or the current `main` champion `solution.py`) by at least
     #   `speedup_step_ratio` (1.5x) merges automatically and becomes the new champion.
-    # - Solvers earn `speedup_points_per_doubling * log2(same-run gain)` (2.0 pts per 2x doubling, capped at 50 pts).
-    # - Proposers/formalizers earn co-discovery credit `min(speedup_proposer_cap, speedup_proposer_base + speedup_proposer_per_doubling * subsequent_doublings)`
-    #   once sped up (1-pt base floor when unchallenged), rewarding fertile benchmarks rather than impossible targets.
+    # - All record holders share one solver pool in proportion to their same-run log2 gains.
+    # - One fixed credit for proposers/formalizers once there is an independent record.
+    #   Before that, only the ordinary capped base floor applies.
     "speedup_step_ratio": 1.5,
-    "speedup_points_per_doubling": 2.0,
-    "speedup_max_points": 50.0,
+    "speedup_solver_pool": 2.0,
     "speedup_proposer_base": 1.0,
-    "speedup_proposer_per_doubling": 1.0,
-    "speedup_proposer_cap": 5.0,
     # An original problem open this many days (tier 1) becomes a benchmark candidate (one maintainer review).
     "benchmark_days": 5,
     # New problem folders a person may add in any 7-day window (drafts included).

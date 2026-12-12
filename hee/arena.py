@@ -72,7 +72,6 @@ from hee.registry import (
 CLOSED = ("proved", "disproved", "solved")
 STAGES = ("candidate", "benchmark", "dataset", "shelved")
 BOT = "@hee-challenger"
-SPEEDUP_CANDIDATE_CEILING = 10.0
 
 
 def attr_pairs(attr: Optional[Attribution]) -> List[Tuple[str, str]]:
@@ -425,11 +424,8 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
     solver_base_cap = float(cfg.get("solver_base_cap", base_cap))
     unrev_cap = float(cfg.get("unreviewed_max_points", steps[0][1] if steps else 5.0))
     spd_step = float(cfg.get("speedup_step_ratio", MIN_SPEEDUP_STEP))
-    spd_per_dbl = float(cfg.get("speedup_points_per_doubling", 2.0))
-    spd_max_pts = float(cfg.get("speedup_max_points", 50.0))
+    spd_pool = float(cfg["speedup_solver_pool"])
     spd_prop_base = float(cfg.get("speedup_proposer_base", 1.0))
-    spd_prop_per_dbl = float(cfg.get("speedup_proposer_per_doubling", 1.0))
-    spd_prop_cap = float(cfg.get("speedup_proposer_cap", 5.0))
 
     def added(path: Path) -> datetime:
         return commits.get(path.relative_to(repo_root).as_posix(), (now, ""))[0]
@@ -642,7 +638,6 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         closer_rank = opened_rank
         solver_aff = ""
         speedup_slices: List[Tuple[datetime, int, Dict[str, Any], Optional[Dict[str, Any]], float]] = []
-        eligible_speedup = True
 
         if is_speedup:
             sp_state = problem_speedup_state(
@@ -687,8 +682,11 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 )
             else:
                 ms = sp_state["milestones"]
-                eligible_speedup = sp_state["best_speedup"] < SPEEDUP_CANDIDATE_CEILING
-                cum_solver_pts = 0.0
+                if not void and not rec.historical:
+                    item["solver_pool"] = _num(spd_pool)
+                # Award a fixed total. Ratios multiply and log gains add, so
+                # staging the same improvement cannot increase its share.
+                total_doublings = sp_state["raw_doublings"]
                 pub_records: List[Dict[str, Any]] = []
                 for m_idx, m in enumerate(ms):
                     m_meta = m["meta"]
@@ -696,12 +694,8 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     m_pairs = attr_pairs(m_attr)
                     m_end = max(m["when"], opened)
                     m_hours = max(0.0, (m_end - opened).total_seconds() / 3600.0)
-                    if void or rec.historical:
-                        slice_pts = 0.0
-                    else:
-                        raw_m_pts = spd_per_dbl * float(m["raw_delta_doublings"])
-                        slice_pts = max(0.0, min(spd_max_pts - cum_solver_pts, raw_m_pts))
-                        cum_solver_pts += slice_pts
+                    fraction = 0.0 if void or rec.historical else m["raw_delta_doublings"] / total_doublings
+                    slice_pts = spd_pool * fraction
                     rec_row: Dict[str, Any] = {
                         "sha": m["sha"][:12] if m["sha"] else "",
                         "at": format_iso(m_end),
@@ -713,6 +707,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                         "incumbent_speedup": m["incumbent_speedup"],
                         "doublings": m["doublings"],
                         "delta_doublings": m["delta_doublings"],
+                        "share": fraction,
                         "points": 0,
                         "solver": m_meta["solver"],
                         "solver_agent": m_meta["agent"],
@@ -816,17 +811,9 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             continue
 
         if is_speedup:
-            if void or item.get("self_closed") or classic:
-                surv = 0.0
-            elif speedup_slices:
-                # The first champion establishes an independent reference. Its
-                # speed relative to a proposer-controlled baseline earns no bonus.
-                later_doublings = sum(m["raw_delta_doublings"] for m in ms[1:])
-                raw_prop = spd_prop_base + spd_prop_per_dbl * later_doublings
-                cap = spd_prop_cap if acc is not None else min(spd_prop_cap, unrev_cap)
-                surv = min(cap, raw_prop)
-            else:
-                surv = 0.0
+            # Fixed once per problem, regardless of baseline strength or record order.
+            independent = bool(speedup_slices) and not (void or item.get("self_closed") or classic)
+            surv = spd_prop_base if independent else 0.0
         else:
             surv = (0.0 if not closed else level_pts) if classic else _surv_at_hours(hours)
             if void:
@@ -849,9 +836,9 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 elif shv:
                     item.update(stage="shelved", reviewer=shv.get("reviewer", ""), shelved_on=shv.get("date", ""),
                                 shelve_note=shv.get("note", "") or shv.get("reason", ""))
-                elif not is_speedup or (not closed and eligible_speedup):
+                elif not is_speedup or not closed:
                     item["stage"] = "candidate"
-            elif not closed and eligible_speedup:
+            elif not closed:
                 item["candidate_at"] = format_iso(opened + timedelta(hours=bench_hours))
 
         item.update(
