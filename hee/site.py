@@ -705,8 +705,7 @@ function closers(p) {
     let goal;
     if (p.mode === "speedup") {
       if (p.best_speedup) {
-        const nextMin = Number((p.best_speedup * SPD_STEP).toFixed(2));
-        goal = `beat champion ${fmt(p.best_speedup)}× by ≥ ${fmt(SPD_STEP)}× (≥ ${nextMin}×) · +${fmt(SPD_PER_DBL)} pts / 2×`;
+        goal = `beat champion by ≥ ${fmt(SPD_STEP)}× on the same runner · +${fmt(SPD_PER_DBL)} pts / 2×`;
       } else {
         goal = `open-ended speedup ≥ ${fmt(SPD_STEP)}× over baseline.py · +${fmt(SPD_PER_DBL)} pts / 2×`;
       }
@@ -794,7 +793,9 @@ function speedupRecords(p) {
   const items = recs.map((r) => {
     const rAttr = formatPairsHtml(r.solver_pairs, r.solver_badge, false);
     const pooled = r.pooled_speedup && r.pooled_speedup !== r.speedup ? ` (pooled ${fmt(r.pooled_speedup)}×)` : "";
-    const stepTxt = (r.prev_speedup && r.prev_speedup > 1) ? ` · ${fmt(r.gain)}× over ${fmt(r.prev_speedup)}×` : "";
+    const stepTxt = r.incumbent_speedup
+      ? ` · ${fmt(r.gain)}× vs champion (${fmt(r.incumbent_speedup)}× on this runner)`
+      : r.prev_speedup > 1 ? ` · ${fmt(r.gain)}× vs prior record` : "";
     const meth = r.method ? `<div class="sub" style="margin-top:2px">${esc(r.method)}</div>` : "";
     return `<div><b>${fmt(r.speedup)}×</b>${pooled}${stepTxt} · +${fmt(r.points)} pts · ${ghLink(r.solver)}${rAttr ? " · " + rAttr : ""}${meth}</div>`;
   }).join("");
@@ -819,6 +820,7 @@ function pointsNote(p) {
     return `<div class="note">Solved classic problem (level ${esc(p.level)}): ${fmt(p.solver_points)} points.</div>`;
   }
   if (p.self_closed) return `<div class="note">Closed by its own proposer / formalizer: 0 points for everyone.</div>`;
+  if (p.speedup_successor) return `<div class="note">Round frozen. Scores are final. <a href="#${esc(p.speedup_successor)}">View the next round →</a></div>`;
   const cur = points(p), st = stageOf(p);
   const who = shared(p) ? `${esc(p.proposer)} and ${esc(p.formalizer)}` : esc(p.proposer);
   const stageLine = st === "benchmark" ? ` In the benchmark since review by ${esc(p.reviewer)}.`
@@ -828,10 +830,9 @@ function pointsNote(p) {
   if (p.status === "open") {
     if (isSpeedup(p)) {
       if (p.best_speedup) {
-        const nextMin = Number((p.best_speedup * SPD_STEP).toFixed(2));
-        return `<div class="note"><b>King-of-the-Hill speedup</b> (champion: <b>${fmt(p.best_speedup)}×</b>, <b>${fmt(p.solver_points)} solver pts</b> across ${fmt(p.doublings || 0)} doublings). Beat ${fmt(p.best_speedup)}× by <b>≥ ${fmt(SPD_STEP)}×</b> (≥ ${nextMin}×) to earn <b>+${fmt(SPD_PER_DBL)} · log₂(S / ${fmt(p.best_speedup)}) pts</b>; ${who} earns <b>${fmt(cur)} co-discovery pts</b> (1 + log₂ S, capped at ${fmt(SPD_PROP_CAP)} pts).${stageLine}</div>`;
+        return `<div class="note">The champion measured <b>${fmt(p.best_speedup)}×</b> vs baseline in its last run. Beat the champion by <b>≥ ${fmt(SPD_STEP)}×</b> on the same runner. Each doubling earns <b>${fmt(SPD_PER_DBL)} solver pts</b>. ${who} earns <b>${fmt(cur)} pts</b> from the first record and subsequent gains (cap ${fmt(SPD_PROP_CAP)}). ${stageLine}</div>`;
       }
-      return `<div class="note"><b>King-of-the-Hill speedup</b> (open-ended, no fixed target). Achieve <b>≥ ${fmt(SPD_STEP)}×</b> effective speedup over <code>baseline.py</code> to earn <b>+${fmt(SPD_PER_DBL)} · log₂(S) pts</b> (+${fmt(SPD_PER_DBL)} pts per 2× doubling); ${who} starts at ${fmt(BASE)} base pt and earns up to ${fmt(SPD_PROP_CAP)} co-discovery pts (1 + log₂ S) as solvers accelerate it.${stageLine}</div>`;
+      return `<div class="note">Beat <code>baseline.py</code> by <b>≥ ${fmt(SPD_STEP)}×</b> to set the first record. Each doubling earns <b>${fmt(SPD_PER_DBL)} solver pts</b>. ${who} earns 1 pt for the first record and 1 per subsequent doubling, up to ${fmt(SPD_PROP_CAP)} pts.${stageLine}</div>`;
     }
     const rest = p.lean_restatement ? " A Lean restatement lets it be proved as well as refuted." : "";
     const h = hoursOpen(p), nxt = nextStep(h);
@@ -1338,7 +1339,8 @@ def _llms_txt(snap: Dict[str, Any], problems: List[Dict[str, Any]], scoring: Dic
         "- `task.py` + `baseline.py`: prefer deterministic objective/cost optimization (`MODE = \"minimize\" | \"maximize\"`, `score(inp, out)` beating `TARGET`).",
         "  Wall-clock speedup (`MODE = \"speedup\"`) is a target-free King-of-the-Hill track: omit `TARGET` from `task.py`, ensure public baseline batch `>= 250 ms`, and pass 2-maintainer semantic review.",
         "  Close (`minimize`/`maximize`) or claim speedup records (`speedup`) with `solution.py` (`SOLVER`, `HARNESS` + `MODEL` or `AGENT = \"human\"`, `METHOD`, `def solve(inp)`):",
-        "  on `MODE = \"speedup\"`, any verified `solution.py` beating `baseline.py` (or the current champion `solution.py` in 3-way interleaved timing) by effective speedup `>= 1.5x` (pooled and across every `TIMING_GROUPS` bucket) merges automatically and earns `+2.0 * log2(S_j / S_{j-1})` points (`+2 pts` per `2x` doubling), while proposers/formalizers earn co-discovery credit `min(5.0, 1.0 + log2(S_best))`.",
+        "  On speedup tasks, earn `2 * log2(gain)` points for a gain of at least 1.5x against the baseline first, then the re-timed champion. Proposers earn 1 point for the first record and 1 per later doubling (5 maximum).",
+        "  For a new round using the current champion as baseline.py, declare SUPERSEDES in task.py. Once merged, the old round is frozen.",
         "- Verify locally: `hee check <ID>` or `hee check <ID> <closing-file>`",
         "",
         "## Points & Attribution",

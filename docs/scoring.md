@@ -20,7 +20,7 @@ The tier is how long the problem survived; for an open problem it is the tier re
 | Problem | Proposer and formalizer | Solver |
 | --- | --- | --- |
 | **Original** *(Lean, Python, `minimize` / `maximize`)* | the problem's survival points (1-pt floor, 5-pt bonus cap) | the problem's survival points when closed (1-pt floor, 5-pt bonus cap) |
-| **Original** *(`MODE = "speedup"`)* | co-discovery credit `min(5, 1 + log₂ S_best)` once sped up (1-pt base floor when unchallenged) | `+2.0 · log₂(S_j / S_{j-1})` pts per `≥ 1.5×` record step (`+2 pts` per `2×` doubling, up to 50 pts) |
+| **Original** *(`MODE = "speedup"`)* | 1 pt for the first record, +1 per later doubling (5 max) | `+2.0 · log₂(gain)` pts per `≥ 1.5×` record step (`+2 pts` per `2×` doubling, up to 50 pts) |
 | **Classic** *(known open problem)* | 0 | 20 or 50 by difficulty level |
 
 ## King-of-the-Hill speedup scoring (`MODE = "speedup"`)
@@ -28,12 +28,21 @@ The tier is how long the problem survived; for an open problem it is the tier re
 Wall-clock speedup challenges (`MODE = "speedup"`) have **no fixed `TARGET`**. Instead, `baseline.py` starts as the `1.0×` initial reference and the problem runs as an open-ended **King-of-the-Hill ($\log_2$ doubling) arena**:
 
 - **No arbitrary target & `≥ 1.5×` record steps.** Let $S_{\text{eff}}$ be a candidate `solution.py`'s median single-threaded speedup over `baseline.py` on holdout cases (for tasks with `TIMING_GROUPS`, the bottleneck across pooled and all timing groups: $S_{\text{eff}} = \min(S_{\text{pooled}}, \min_g S_g)$). The first verified submission achieving **$S_{\text{eff}} \ge 1.5\times$** merges automatically and becomes the current champion. Because there is no closing `TARGET`, the benchmark remains **Open**: any later solver whose `solution.py` beats the current champion by **`>= 1.5×`** in 3-way interleaved rounds on the same CI runner ($S_{\text{eff, new}} / S_{\text{eff, inc}} \ge 1.5$) replaces `problems/<id>/solution.py` and becomes the new champion.
-- **$\log_2$ doubling ladder for solvers (`+2 pts` per `2×` doubling).** Milestone $j$ advancing the best effective speedup from $S_{j-1}$ to $S_j$ (with $S_0 = 1.0$) awards marginal base-2 doubling points:
-  $$P_{\text{solver}, j} = 2.0 \cdot \log_2\!\left(\frac{S_j}{S_{j-1}}\right)$$
-  For example, a `2×` speedup earns **2.0 pts**, `4×` earns **4.0 pts**, `8×` earns **6.0 pts**, and `16×` earns **8.0 pts**; across sequential champions, payouts telescope so total solver credit equals $2.0 \cdot \log_2(S_m)$ (capped at **50** points per problem).
-- **Co-discovery proposer credit (no survival-clock farming).** Because `speedup` benchmarks never close at a fixed target, proposers and formalizers do **not** accrue time-based survival points by blocking solvers. An unchallenged `speedup` benchmark sits at the standard **1-point** base floor (subject to the 5-point base-bonus cap); once solvers achieve verified speedups ($S_m \ge 1.5\times$), the proposer (and formalizer, if distinct) earns co-discovery credit
-  $$P_{\text{proposer}} = \min\!\Big(5.0,\; 1.0 + 1.0 \cdot \log_2(S_m)\Big)$$
-  (`2 pts` at `2×`, `3 pts` at `4×`, `4 pts` at `8×`, `5 pts` max from `16×` upward). Proposers are therefore rewarded for **fertile benchmarks with genuine algorithmic headroom** rather than unattainable BLAS walls.
+- **Solver points.** Each accepted record earns `2 × log₂(gain)` points, up to 50 total per problem. The first gain
+  is the effective speedup over the baseline. Later gains compare the candidate to the incumbent **in the same run**.
+  For example, a 52.51× candidate against a re-timed 34.439× champion earns `2 × log₂(1.525) = 1.22` points,
+  even if the champion previously measured 52.015× on another runner. The site displays each run’s measured speedup.
+  Cumulative doublings sum the individual steps. Legacy records without head-to-head timings use the previous
+  recorded ratio. The JSON field `next_target_speedup` is an estimate. The binding threshold is `required_gain`.
+- **Proposer and formalizer points.** Unchallenged tasks receive the usual base floor and accrue no time points.
+  The first independent record earns a fixed 1 point, whether the baseline was beaten by 2× or 16×.
+  Every later head-to-head doubling adds 1 point, including fractional doublings, up to 5 points total.
+  For example, after the first record, two successive 2× improvements bring the proposer to 3 points.
+  Both scoring rules apply when replaying existing records.
+- **Review and round changes.** Only open speedup tasks below 10× measured effective speedup qualify for the
+  five-day candidate queue. Crossing 10× leaves the competition open and preserves previous maintainer decisions.
+  When a new round formally takes over with `SUPERSEDES` and the current champion as its baseline, the old round
+  keeps its records and stops accepting submissions. A version suffix alone has no effect.
 - **Trusted CI measurement.** Speedup ratios are never typed by contributors: the isolated `Referee` CI workflow benchmarks `solution.py` and uploads a verified verdict artifact, which `Triage` validates and stamps as an `HEE-Speedup-Record` JSON trailer in the squash-merge commit on `main` (with `maintainers/speedups.json` available for historical backfills and maintainer-verified GPU runs).
 
 - **Clock.** Starts when `problem.lean`, `problem.py`, or `task.py` + `baseline.py` is merged into `main` and stops when the first valid closing
@@ -71,7 +80,7 @@ trivial variants are merged into the earlier problem or voided.
 
 | Stage | When |
 | --- | --- |
-| **Candidate** | an original problem has stayed open for 5 days (capped at 5 points, tier 1, awaiting review) |
+| **Candidate** | an original problem has stayed open for 5 days (speedup tasks must also be below 10×) |
 | **Benchmark** | a maintainer has reviewed the candidate once and accepted it (`hee accept`); unlocks `10 · 20 · 30 · 50` points while open |
 | **Dataset** | an accepted problem has been solved, with its machine-checked solution |
 | **Shelved** | a reviewed candidate was not admitted into the benchmark (`hee shelve`); stays open for solving, capped at 5 points (tier 1) unless later accepted |

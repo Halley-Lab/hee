@@ -23,9 +23,10 @@
 
 from __future__ import annotations
 
+import ast
 from datetime import datetime, timedelta, timezone
 import json
-from math import log2
+from math import isfinite, log2
 from pathlib import Path
 import re
 import shutil
@@ -56,7 +57,7 @@ from hee.history import (
     solution_commits,
 )
 from hee.lean import parse_header
-from hee.optimize import MIN_SPEEDUP_STEP, parse_solution_meta, speedup_doublings
+from hee.optimize import MIN_SPEEDUP_STEP, _const_map, parse_solution_meta
 from hee.registry import (
     ATTRIBUTION_SCHEMA,
     Attribution,
@@ -226,6 +227,37 @@ SPEEDUP_SUCCESSORS = {
 }
 
 
+def _speedup_closures(repo_root: Path, commits: Dict[str, Tuple[datetime, str]], now: datetime,
+                       voided: Set[str]) -> Dict[str, str]:
+    """Map retired rounds to successors, and withdrawn tasks to an empty string."""
+    closed = {pid: "" for pid in voided}
+    legacy = {succ: prev for prev, succ in SPEEDUP_SUCCESSORS.items()}
+    for path, (when, sha) in commits.items():
+        if not path.endswith("/" + TASK_FILE) or when > now:
+            continue
+        pid = Path(path).parent.name
+        baseline = commits.get(f"problems/{pid}/{BASELINE_FILE}")
+        if pid in voided or not baseline or baseline[0] > now:
+            continue
+        # Read the immutable declaration as merged, ignoring uncommitted files.
+        previous = legacy.get(pid)
+        if not previous:
+            src = git_file_at(repo_root, sha, path)
+            if not src or "SUPERSEDES" not in src:
+                continue
+            previous = _const_map(ast.parse(src)).get("SUPERSEDES")
+        if previous:
+            closed.setdefault(previous, pid)
+    return closed
+
+
+def speedup_closures(repo_root: Path, rev: str = "HEAD", now: Optional[datetime] = None) -> Dict[str, str]:
+    now = now or datetime.now(timezone.utc)
+    voided = {d["id"] for d in load_decisions(repo_root) if d["action"] == "void"
+              and (not d.get("date") or parse_iso(str(d["date"])) <= now)}
+    return _speedup_closures(repo_root, added_commits(repo_root, rev=rev), now, voided)
+
+
 def problem_speedup_state(
     repo_root: Path,
     rec: Record,
@@ -238,10 +270,10 @@ def problem_speedup_state(
     commit_ranks: Optional[Dict[str, int]] = None,
     include_dirty_working_tree: bool = False,
     min_step: float = MIN_SPEEDUP_STEP,
+    closures: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Resolve chronological King-of-the-Hill speedup milestones (`1.0 < S_1 < ... < S_m`) for a `speedup` problem."""
+    """Replay verified gains. Absolute baseline ratios can differ across runners."""
     assert rec.opt is not None
-    import math
 
     sol_rel = f"problems/{rec.id}/{SOLUTION_FILE}"
     now_dt = now or datetime.now(timezone.utc).replace(microsecond=0)
@@ -314,11 +346,17 @@ def problem_speedup_state(
                 break
             continue
 
-        if eff_spd <= prev_spd * (1.0 + 1e-6):
+        # The incumbent was re-timed alongside this candidate. Only legacy
+        # entries without a head-to-head measurement use the prior absolute ratio.
+        timing = rec_data if milestones and rec_data else {}
+        incumbent = float(timing.get("incumbent_speedup", prev_spd))
+        if not (isfinite(eff_spd) and isfinite(incumbent) and incumbent > 0):
             continue
-        gain = round(eff_spd / prev_spd, 3)
-        cur_dbl = math.log2(eff_spd)
-        delta_dbl = cur_dbl - prev_dbl
+        gain = float(timing.get("improvement_over_incumbent", eff_spd / incumbent))
+        if not isfinite(gain) or gain <= 1.0:
+            continue
+        delta_dbl = log2(gain)
+        cur_dbl = prev_dbl + delta_dbl
         milestones.append(
             {
                 "sha": sha,
@@ -328,8 +366,9 @@ def problem_speedup_state(
                 "effective_speedup": round(eff_spd, 3),
                 "pooled_speedup": round(pooled_spd, 3),
                 "group_speedups": group_spds,
-                "gain": gain,
-                "doublings": speedup_doublings(eff_spd),
+                "gain": round(gain, 3),
+                "incumbent_speedup": timing.get("incumbent_speedup"),
+                "doublings": round(cur_dbl, 4),
                 "delta_doublings": round(delta_dbl, 4),
                 "raw_delta_doublings": delta_dbl,
                 "meta": meta,
@@ -338,20 +377,12 @@ def problem_speedup_state(
         prev_spd = eff_spd
         prev_dbl = cur_dbl
 
-    successor = SPEEDUP_SUCCESSORS.get(rec.id)
-    superseded = False
-    if successor and milestones and not self_closed:
-        additions = added_commits(repo_root, rev=rev)
-        successor_files = (
-            additions.get(f"problems/{successor}/{TASK_FILE}"),
-            additions.get(f"problems/{successor}/{BASELINE_FILE}"),
-        )
-        superseded = all(entry and entry[0] <= now_dt for entry in successor_files)
-
+    if closures is None:
+        closures = speedup_closures(repo_root, rev, now_dt)
     return {
         "milestones": milestones,
-        "closed": self_closed or superseded,
-        "successor": successor if superseded else None,
+        "closed": self_closed or rec.id in closures,
+        "successor": closures.get(rec.id) or None,
         "has_explicit_record": has_explicit,
         "best_speedup": milestones[-1]["effective_speedup"] if milestones else 0.0,
         "best_pooled_speedup": milestones[-1]["pooled_speedup"] if milestones else 0.0,
@@ -383,6 +414,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         elif d["action"] in ("accept", "shelve"):
             stage_rulings[d["id"]] = d
 
+    closures = _speedup_closures(repo_root, commits, now, set(voided))
     per = float(cfg["points_per_period"])
     ph = float(cfg["period_hours"])
     steps = parse_steps(cfg["point_steps"])
@@ -610,7 +642,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         closer_rank = opened_rank
         solver_aff = ""
         speedup_slices: List[Tuple[datetime, int, Dict[str, Any], Optional[Dict[str, Any]], float]] = []
-        raw_speedup_doublings = 0.0
+        eligible_speedup = True
 
         if is_speedup:
             sp_state = problem_speedup_state(
@@ -624,6 +656,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 commit_ranks=commit_ranks,
                 include_dirty_working_tree=(as_of is None),
                 min_step=spd_step,
+                closures=closures,
             )
             crel = f"problems/{rec.id}/{SOLUTION_FILE}"
             if sp_state["self_closed"] and sp_state["self_entry"] is not None:
@@ -654,7 +687,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 )
             else:
                 ms = sp_state["milestones"]
-                raw_speedup_doublings = float(sp_state["raw_doublings"])
+                eligible_speedup = sp_state["best_speedup"] < SPEEDUP_CANDIDATE_CEILING
                 cum_solver_pts = 0.0
                 pub_records: List[Dict[str, Any]] = []
                 for m_idx, m in enumerate(ms):
@@ -677,6 +710,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                         "speedup": m["effective_speedup"],
                         "pooled_speedup": m["pooled_speedup"],
                         "gain": m["gain"],
+                        "incumbent_speedup": m["incumbent_speedup"],
                         "doublings": m["doublings"],
                         "delta_doublings": m["delta_doublings"],
                         "points": 0,
@@ -696,6 +730,10 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     speedup_slices.append((m_end, m_idx, m, rec_row, slice_pts))
 
                 item["status"] = "open"
+                if rec.opt.supersedes:
+                    item["supersedes"] = rec.opt.supersedes
+                # Compatibility estimate only. Admission uses the re-timed champion.
+                item["required_gain"] = spd_step
                 item["next_target_speedup"] = round((sp_state["best_speedup"] if ms else 1.0) * spd_step, 3)
                 if ms:
                     last_m = ms[-1]
@@ -728,6 +766,7 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                     if sp_state["successor"]:
                         end = last_end
                         item.pop("next_target_speedup", None)
+                        item.pop("required_gain", None)
                         item.pop("partial_closing_path", None)
                         item.update(
                             status="solved",
@@ -779,8 +818,11 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
         if is_speedup:
             if void or item.get("self_closed") or classic:
                 surv = 0.0
-            elif raw_speedup_doublings > 0.0:
-                raw_prop = spd_prop_base + spd_prop_per_dbl * raw_speedup_doublings
+            elif speedup_slices:
+                # The first champion establishes an independent reference. Its
+                # speed relative to a proposer-controlled baseline earns no bonus.
+                later_doublings = sum(m["raw_delta_doublings"] for m in ms[1:])
+                raw_prop = spd_prop_base + spd_prop_per_dbl * later_doublings
                 cap = spd_prop_cap if acc is not None else min(spd_prop_cap, unrev_cap)
                 surv = min(cap, raw_prop)
             else:
@@ -807,9 +849,9 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                 elif shv:
                     item.update(stage="shelved", reviewer=shv.get("reviewer", ""), shelved_on=shv.get("date", ""),
                                 shelve_note=shv.get("note", "") or shv.get("reason", ""))
-                elif not is_speedup or (not closed and raw_speedup_doublings < log2(SPEEDUP_CANDIDATE_CEILING)):
+                elif not is_speedup or (not closed and eligible_speedup):
                     item["stage"] = "candidate"
-            elif not closed and (not is_speedup or raw_speedup_doublings < log2(SPEEDUP_CANDIDATE_CEILING)):
+            elif not closed and eligible_speedup:
                 item["candidate_at"] = format_iso(opened + timedelta(hours=bench_hours))
 
         item.update(

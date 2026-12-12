@@ -18,6 +18,7 @@ from __future__ import annotations
 import ast
 import base64
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -28,7 +29,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Set, Tuple
 
-from hee.arena import parse_steps, problem_speedup_state, score_hours
+from hee.arena import parse_steps, problem_speedup_state, score_hours, speedup_closures
 from hee.config import is_maintainer, load_config, load_decisions
 from hee.formats import (
     ALL_FORMAL_FILES,
@@ -409,6 +410,31 @@ def _approved_for_manual(
     return _manual_approval_status(pr, reviews, maintainers, required_approvals=required_approvals)[0]
 
 
+def _round_conflict(repo_root: Path, repo: str, sha: str, files: List[Dict[str, Any]]) -> str:
+    """Recheck round transitions against current main before honoring a manual approval."""
+    for f in files:
+        parts = Path(f["filename"]).parts
+        if len(parts) != 3 or parts[0] != "problems" or not ID_RE.match(parts[1]):
+            continue
+        pid, name = parts[1:]
+        if name == SOLUTION_FILE and pid in speedup_closures(repo_root):
+            return f"{pid} is already closed"
+        if name != TASK_FILE or f["status"] != "added":
+            continue
+        task = _const_map(ast.parse(_fetch(repo, f["filename"], sha)))
+        previous = task.get("SUPERSEDES")
+        if previous:
+            if not isinstance(previous, str) or not ID_RE.fullmatch(previous):
+                return "Invalid SUPERSEDES declaration"
+            source = repo_root / "problems" / previous / SOLUTION_FILE
+            if not source.is_file() or previous in speedup_closures(repo_root):
+                return f"{previous} is no longer an open round with a champion"
+            baseline = _fetch(repo, f"problems/{pid}/{BASELINE_FILE}", sha)
+            if baseline != source.read_text(encoding="utf-8"):
+                return f"Champion changed on {previous}. Update the baseline and rerun Referee."
+    return ""
+
+
 def _load_verified_speedup_records(
     repo_root: Path, repo: str, sha: str, files: List[Dict[str, Any]]
 ) -> Tuple[bool, List[Dict[str, Any]], str]:
@@ -475,13 +501,6 @@ def _load_verified_speedup_records(
             return False, [], f"Invalid speedup numbers in Referee verdict for {pid}"
         if not (math.isfinite(eff) and math.isfinite(pooled) and eff >= step_ratio):
             return False, [], f"Speedup {eff}x below minimum {step_ratio:g}x for {pid}"
-        prev_best = float(cur["best_speedup"])
-        if prev_best > 0.0:
-            if eff <= prev_best + 1e-6:
-                return False, [], f"Speedup {eff}x does not exceed current champion {prev_best}x on {pid}"
-            gain = float(raw.get("improvement_over_incumbent", eff / prev_best))
-            if not math.isfinite(gain) or gain + 1e-6 < step_ratio:
-                return False, [], f"Head-to-head gain {gain:.3f}x below required {step_ratio:g}x over champion on {pid}"
         clean_rec: Dict[str, Any] = {
             "id": pid,
             "outcome": "record",
@@ -489,12 +508,25 @@ def _load_verified_speedup_records(
             "pooled_speedup": round(pooled, 3),
             "doublings": speedup_doublings(eff),
         }
-        if prev_best > 0.0:
-            if "incumbent_speedup" in raw:
-                clean_rec["incumbent_speedup"] = round(float(raw["incumbent_speedup"]), 3)
-            clean_rec["improvement_over_incumbent"] = round(
-                float(raw.get("improvement_over_incumbent", eff / prev_best)), 3
-            )
+        if cur["milestones"]:
+            # A passing run against an earlier champion cannot authorize a later replacement.
+            digest = hashlib.sha256((rec.dir / SOLUTION_FILE).read_text(encoding="utf-8").encode()).hexdigest()
+            if raw.get("incumbent_sha256") != digest:
+                return False, [], f"Missing or stale incumbent for {pid}. Re-run Referee on current main."
+            try:
+                incumbent = float(raw["incumbent_speedup"])
+                gain = float(raw["improvement_over_incumbent"])
+            except (KeyError, TypeError, ValueError):
+                return False, [], f"Missing head-to-head timing for {pid}"
+            if not (math.isfinite(incumbent) and incumbent > 0 and math.isfinite(gain) and gain >= step_ratio):
+                return False, [], f"Invalid head-to-head timing or gain below {step_ratio:g}x on {pid}"
+            # Each factor was rounded independently to three decimal places.
+            if abs(eff - incumbent * gain) > 0.0005 * (1 + incumbent + gain) + 1e-6:
+                return False, [], f"Inconsistent head-to-head timing for {pid}"
+            clean_rec.update(incumbent_sha256=digest, incumbent_speedup=round(incumbent, 3),
+                             improvement_over_incumbent=round(gain, 3))
+        elif any(k in raw for k in ("incumbent_sha256", "incumbent_speedup", "improvement_over_incumbent")):
+            return False, [], f"Unexpected incumbent for {pid}"
         if isinstance(raw.get("group_speedups"), dict) and raw["group_speedups"]:
             clean_rec["group_speedups"] = {
                 str(k): round(float(v), 3) for k, v in raw["group_speedups"].items()
@@ -591,6 +623,10 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
             admitted, reason = _manual_approval_status(
                 pr, reviews, maintainers, required_approvals=required_approvals
             )
+            if admitted and labels.intersection({"speedup", "solution"}):
+                conflict = _round_conflict(repo_root, repo, sha, files)
+                if conflict:
+                    admitted, reason = False, conflict
         gh("api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", "context=HEE admission",
            "-f", "state=" + ("success" if admitted else "pending"), "-f", f"description={reason[:140]}")
     if eligible and checks_ok and speedup_ok and not ai_review:
@@ -610,7 +646,8 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
         note = ""
         if speedup_records:
             parts = [
-                f"`{r['id']}`: **{r['effective_speedup']:g}×** ({r['doublings']:.2f} doublings)"
+                f"`{r['id']}`: **{r['effective_speedup']:g}×** vs baseline"
+                + (f", **{r['improvement_over_incumbent']:g}×** vs incumbent" if "incumbent_speedup" in r else "")
                 for r in speedup_records
             ]
             note = " (" + ", ".join(parts) + ")"

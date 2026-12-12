@@ -28,6 +28,7 @@ import math
 import os
 import re
 from pathlib import Path
+import random
 import statistics
 import subprocess
 import sys
@@ -36,13 +37,17 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from hee.registry import ATTRIBUTION_FIELDS, IDENTITY_FIELDS, attribution_fields, check_attribution, clean_affiliation
-from hee.sandbox import check_handle
+from hee.sandbox import check_handle, check_problem_id
 
 TASK_FILE = "task.py"
 BASELINE_FILE = "baseline.py"
 SOLUTION_FILE = "solution.py"
 
 MODES = ("speedup", "minimize", "maximize")
+
+# Wall-clock budget per holdout case for the reference-solver gate (see `_reference_score`).
+# Override with `HEE_REFERENCE_GATE_BUDGET_S`; 0 disables the gate.
+REFERENCE_GATE_BUDGET_S = float(os.environ.get("HEE_REFERENCE_GATE_BUDGET_S", "3") or 0.0)
 RUNTIMES = ("cpu", "gpu")
 
 ALLOWED_ROOT_MODULES = {
@@ -151,6 +156,7 @@ class OptimizeSpec:
     time_limit_s: float
     runtime: str
     historical: bool
+    supersedes: str = ""
     has_target: bool = False
     timing_groups: Tuple[str, ...] = ()
     harness: str = ""
@@ -181,7 +187,7 @@ def _const_map(tree: ast.Module) -> Dict[str, Any]:
         try:
             out[name] = ast.literal_eval(node.value)
         except (ValueError, TypeError, SyntaxError) as exc:
-            if name in ATTRIBUTION_CONSTANTS or name == "AFFILIATION":
+            if name in ATTRIBUTION_CONSTANTS or name in ("AFFILIATION", "SUPERSEDES"):
                 raise ValueError(f"{name} must be a literal constant.") from exc
     return out
 
@@ -285,6 +291,12 @@ def load_optimize_spec(
     if mode not in MODES:
         raise ValueError(f"{problem_id}/{TASK_FILE}: set `MODE` to one of {MODES}, got {mode!r}.")
 
+    predecessor = task_consts.get("SUPERSEDES", "")
+    if "SUPERSEDES" in task_consts:
+        if mode != "speedup" or not isinstance(predecessor, str) or predecessor == problem_id:
+            raise ValueError(f"{problem_id}: SUPERSEDES must identify a different speedup problem.")
+        check_problem_id(predecessor)
+
     req_task = ("generate", "verify") if mode == "speedup" else ("generate", "verify", "score")
     timing_groups: Tuple[str, ...] = ()
     group_declarations = [
@@ -362,6 +374,7 @@ def load_optimize_spec(
         time_limit_s=time_limit_s,
         runtime=runtime_norm,
         historical=historical,
+        supersedes=predecessor,
         has_target=has_target,
         timing_groups=timing_groups,
         harness=harness,
@@ -405,6 +418,86 @@ def fingerprint_optimize(spec: OptimizeSpec) -> str:
         tree.body = [node for node in tree.body if assigned_name(node) not in metadata]
         parts.append(ast.dump(tree, include_attributes=False))
     return hashlib.sha256("\n---\n".join(parts).encode("utf-8")).hexdigest()[:24]
+
+
+def _integer_lists(out: Any) -> List[Tuple[Any, Any]]:
+    """Every `(container, key)` in an output whose value is a list of plain integers.
+
+    Integers only, by design. Swap, relocate and nudge are *combinatorial* moves: they mean
+    something on an ordering, a selection or an integer vector, which is where "which element
+    goes where" is the whole decision. On a continuous output the same moves are just noise, and
+    a reference solver for that would be a least-squares or gradient step instead — a different
+    gate, not this one.
+    """
+
+    def numeric(seq: Any) -> bool:
+        return (
+            isinstance(seq, list)
+            and len(seq) >= 2
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in seq)
+        )
+
+    if isinstance(out, dict):
+        return [(out, key) for key, val in out.items() if numeric(val)]
+    if numeric(out):
+        return [(None, None)]
+    return []
+
+
+def _reference_score(inp, out, score_fn, ver_fn, mode: str, budget_s: float, seed: int) -> Optional[float]:
+    """Best score a task-agnostic hill climb reaches from the baseline's own output.
+
+    The moves are deliberately blind — swap, relocate and nudge on any list of integers the
+    output carries — and they know nothing about the problem. That is the point: if this
+    reaches `TARGET`, the target is loose, because no insight was needed to get there.
+    Returns `None` when the output carries nothing this search can move.
+    """
+    improves = (lambda new, old: new < old) if mode == "minimize" else (lambda new, old: new > old)
+    box = {"root": copy.deepcopy(out)}
+    targets = _integer_lists(box["root"])
+    if not targets:
+        return None
+    targets = [(box, "root") if holder is None else (holder, key) for holder, key in targets]
+    try:
+        best = float(score_fn(copy.deepcopy(inp), copy.deepcopy(box["root"])))
+    except Exception:  # noqa: BLE001 - a task that cannot score its own baseline fails elsewhere
+        return None
+    if not math.isfinite(best):
+        return None
+
+    rng = random.Random(seed)
+    deadline = time.perf_counter() + budget_s
+    while time.perf_counter() < deadline:
+        holder, key = targets[rng.randrange(len(targets))]
+        seq = holder[key]
+        n = len(seq)
+        move = rng.randrange(3)
+        i, j = rng.randrange(n), rng.randrange(n)
+        delta = rng.choice((-1, 1))
+        if move == 0:
+            seq[i], seq[j] = seq[j], seq[i]
+        elif move == 1:
+            seq.insert(j, seq.pop(i))
+        else:
+            seq[i] = seq[i] + delta
+
+        keep = False
+        try:
+            if bool(ver_fn(copy.deepcopy(inp), copy.deepcopy(box["root"]), copy.deepcopy(out))):
+                val = float(score_fn(copy.deepcopy(inp), copy.deepcopy(box["root"])))
+                if math.isfinite(val) and improves(val, best):
+                    best = val
+                    keep = True
+        except Exception:  # noqa: BLE001 - a rejected candidate is just a failed move
+            keep = False
+        if not keep:
+            if move == 0:
+                seq[i], seq[j] = seq[j], seq[i]
+            elif move == 1:
+                seq.insert(i, seq.pop(j))
+            else:
+                seq[i] = seq[i] - delta
+    return best
 
 
 def _holdout_seeds(problem_id: str, count: int) -> List[int]:
@@ -501,12 +594,39 @@ def _worker_run(payload: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"baseline already achieves {base_score:g} <= TARGET ({target:g}); set a stricter target.")
         if mode == "maximize" and base_score >= target:
             raise ValueError(f"baseline already achieves {base_score:g} >= TARGET ({target:g}); set a stricter target.")
+
+        # Reference-solver gate. A weak baseline is not a hard problem: the old check only asked
+        # whether `baseline.py` falls short of TARGET, which says nothing about whether a generic
+        # solver clears it. Hold the target against a blind hill climb over the baseline's own
+        # output before admitting the problem.
+        gate_budget = float(payload.get("reference_budget_s") or 0.0)
+        ref_score: Optional[float] = None
+        if gate_budget > 0.0:
+            ref_vals: List[float] = []
+            for i in range(cases):
+                got = _reference_score(
+                    inputs[cases + i], ref_outputs[cases + i], score_fn, ver_fn, mode, gate_budget, 1 + i
+                )
+                if got is None:
+                    ref_vals = []
+                    break
+                ref_vals.append(got)
+            if ref_vals:
+                ref_score = statistics.mean(ref_vals)
+                reached = ref_score <= target if mode == "minimize" else ref_score >= target
+                if reached:
+                    raise ValueError(
+                        f"a task-agnostic local search over baseline output reaches {ref_score:g} on the holdout "
+                        f"cases within {gate_budget:g}s each, meeting TARGET ({target:g}) with no knowledge of the "
+                        f"problem (baseline {base_score:g}); set a stricter target or a harder instance."
+                    )
         return {
             "ok": True,
             "mode": mode,
             "target": target,
             "cases": len(all_seeds),
             "baseline_score": round(base_score, 6),
+            "reference_score": None if ref_score is None else round(ref_score, 6),
         }
 
     # 2. Evaluate candidate solution.py (fresh module namespace per case prevents cross-seed state leakage)
@@ -838,6 +958,7 @@ def validate_optimize_problem(
     allow_missing_science: bool = False,
     run_bench: bool = True,
     strict_speedup: bool = False,
+    reference_gate: bool = False,
 ) -> Dict[str, Any]:
     spec = load_optimize_spec(pdir, problem_id, default_formalizer, runtime, historical)
     task_src = spec.task_path.read_text(encoding="utf-8")
@@ -880,7 +1001,10 @@ def validate_optimize_problem(
         if (strict_speedup and spec.mode == "speedup" and not spec.historical)
         else MIN_BASELINE_BATCH_S
     )
-    timeout_s = max(25.0, spec.time_limit_s * 3.0 + 10.0)
+    gate_budget = REFERENCE_GATE_BUDGET_S if reference_gate and spec.mode != "speedup" and not historical else 0.0
+    if not 0.0 <= gate_budget <= 60.0:
+        raise ValueError("HEE_REFERENCE_GATE_BUDGET_S must be between 0 and 60 seconds.")
+    timeout_s = max(25.0, spec.time_limit_s * 3.0 + 10.0 + gate_budget * spec.cases * 1.5)
     try:
         res = _run_isolated(
             {
@@ -896,6 +1020,7 @@ def validate_optimize_problem(
                 "base_src": base_src,
                 "allow_fast_baseline": allow_fast_baseline,
                 "min_baseline_batch_s": min_batch_s,
+                "reference_budget_s": gate_budget,
             },
             timeout_s=timeout_s,
         )

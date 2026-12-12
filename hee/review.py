@@ -21,13 +21,14 @@ get one maintainer review before entering the benchmark.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import os
 from pathlib import Path
 import subprocess
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from hee import lean
-from hee.arena import load_arena_snapshot, problem_speedup_state, recent_proposals
+from hee.arena import load_arena_snapshot, problem_speedup_state, recent_proposals, speedup_closures
 from hee.config import is_maintainer, load_config
 from hee.formats import (
     ALL_FORMAL_FILES,
@@ -56,6 +57,11 @@ SPEEDUP_NOTE = (
     "cannot replace timing."
 )
 BASELINE_SEEDS = (7, 11, 23)
+# Wall-clock budget per baseline seed. A step count is not a budget: the same `steps`
+# buys a different number of evaluations on every machine and for every `check` cost, so
+# a construction problem can survive this gate and then fall to seconds of the identical
+# search run by a contributor. Override with `HEE_BASELINE_BUDGET_S` (0 disables).
+BASELINE_BUDGET_S = float(os.environ.get("HEE_BASELINE_BUDGET_S", "20") or 0.0)
 PROTECTED = ("maintainers/", "challenges/", "hee.json")
 BOTS = {"github-actions[bot]", "hee-challenger"}
 
@@ -112,8 +118,6 @@ def _base_open_partial_speedup(
     if not inc_src:
         return None
     return {
-        "doublings": sp["doublings"],
-        "best_speedup": sp["best_speedup"],
         "incumbent_source": inc_src,
     }
 
@@ -213,11 +217,36 @@ def review_pull_request(
     if new_folders and not privileged:
         _check_weekly_limit(repo_root, base, new_folders, records, cfg, now, errors)
 
+    closed_rounds = speedup_closures(repo_root, base, now) if by_folder else {}
+    linked = set()
     for pid, added_names in sorted(by_folder.items()):
         pdir = repo_root / "problems" / pid
         prior = base_by_id.get(pid, set())
         added_set = set(added_names)
         try:
+            if SOLUTION_FILE in added_set and pid in closed_rounds:
+                raise ValueError(f"{pid} is already closed.")
+            rec = records.get(pid)
+            if TASK_FILE in added_set and rec and rec.opt and rec.opt.mode == "speedup":
+                previous = rec.opt.supersedes
+                source = rec.opt.baseline_path.read_text(encoding="utf-8")
+                if previous:
+                    parent = records.get(previous)
+                    if (not parent or not parent.opt or parent.opt.mode != "speedup" or previous in by_folder
+                            or previous in linked or previous in closed_rounds
+                            or problem_speedup_state(repo_root, parent, rev=base, closures=closed_rounds)["closed"]):
+                        raise ValueError("SUPERSEDES requires one open, unchanged speedup predecessor on main.")
+                    if source != git_file_at(repo_root, base, f"problems/{previous}/{SOLUTION_FILE}"):
+                        raise ValueError("SUPERSEDES requires the current champion as baseline.py.")
+                    linked.add(previous)
+                    notes.append(f"{pid} retires {previous}. Verify the round transition before approving.")
+                else:
+                    for other in records.values():
+                        if other.id == pid or not other.opt or other.opt.mode != "speedup":
+                            continue
+                        champion = other.dir / SOLUTION_FILE
+                        if champion.is_file() and source == champion.read_text(encoding="utf-8"):
+                            raise ValueError(f"Reused champion of {other.id}. Declare SUPERSEDES in task.py.")
             if not prior:
                 _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, cfg, baseline_steps, run_lean, notes, needs)
             elif not (prior & set(ALL_FORMAL_FILES)) and added_set <= set(ALL_FORMAL_FILES):
@@ -292,7 +321,7 @@ def _check_duplicates_and_formal(rec, records, cfg, snap, steps: int, run_lean: 
 
     if rec.py is not None and not rec.historical:
         for seed in BASELINE_SEEDS:
-            hit = search_solution(rec.py, steps=steps, seed=seed)
+            hit = search_solution(rec.py, steps=steps, seed=seed, budget_s=BASELINE_BUDGET_S)
             if hit is not None:
                 raise ValueError(
                     f"the baseline solver settles it at step {hit['step']} (seed {seed}): {hit['solution']}. "
@@ -308,7 +337,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
     if README_FILE not in added_set:
         raise ValueError(f"new problem folder must include {README_FILE}.")
 
-    rep = validate_record(pdir, strict_speedup=True)
+    rep = validate_record(pdir, strict_speedup=True, reference_gate=True)
     rec = load_record(pdir)
     if not rec.historical:
         _, p_warns = check_attribution(rec.proposer_raw_fields, f"{pid}/{README_FILE}", strict=True)
@@ -357,7 +386,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
         needs.add("review")
         if rec.has_lean:
             needs.add("lean")
-        notes.append(f"problems/{pid}: Python problem ({rep['domain']}, pre-check {rep['precheck']}) survived baseline x{len(BASELINE_SEEDS)}"
+        notes.append(f"problems/{pid}: Python problem ({rep['domain']}, pre-check {rep['precheck']}) survived baseline x{len(BASELINE_SEEDS)} ({BASELINE_BUDGET_S:g}s each)"
                      + (" (with a Lean restatement, compiled by Lean CI)" if rec.has_lean else "") + "; " + EXEC_NOTE)
     else:
         needs.add("auto")
@@ -365,7 +394,7 @@ def _review_new_folder(pdir, pid, added_set, records, snap, author, privileged, 
 
 
 def _review_formalization(pdir, pid, added_set, records, snap, author, privileged, cfg, steps, run_lean, notes, needs) -> None:
-    rep = validate_record(pdir, strict_speedup=True)
+    rep = validate_record(pdir, strict_speedup=True, reference_gate=True)
     rec = load_record(pdir)
     if not rec.historical and rec.formal_path is not None:
         _, f_warns = check_attribution(rec.formalizer_raw_fields, f"{pid}/{rec.formal_path.name}", strict=True)
@@ -412,7 +441,7 @@ def _review_formalization(pdir, pid, added_set, records, snap, author, privilege
         if rec.has_lean:
             needs.add("lean")
         notes.append(f"problems/{pid}/{fname}: Python formalization ({rep['domain']}) of {pid} survived baseline "
-                     f"x{len(BASELINE_SEEDS)}; " + EXEC_NOTE)
+                     f"x{len(BASELINE_SEEDS)} ({BASELINE_BUDGET_S:g}s each); " + EXEC_NOTE)
 
 
 def _review_restatement(pdir, pid, run_lean, notes, needs) -> None:
@@ -460,13 +489,6 @@ def _review_closer(
         incumbent_source=partial_info["incumbent_source"] if partial_info is not None else None,
         speedup_step_ratio=step_ratio,
     )
-    if partial_info is not None and info.get("eval"):
-        ev_spd = float(info["eval"].get("effective_speedup", 0.0))
-        prev_spd = float(partial_info["best_speedup"])
-        if ev_spd <= prev_spd + 1e-6:
-            raise ValueError(
-                f"{pid}/{cname}: effective speedup {ev_spd:g}x does not advance the recorded champion ({prev_spd:g}x)."
-            )
     if not rec.historical:
         _, c_warns = check_attribution(info["raw_attribution"], f"{pid}/{cname}", strict=True)
         notes.extend(c_warns)
@@ -494,7 +516,8 @@ def _review_closer(
         }
         if ev.get("timing_groups"):
             srec["group_speedups"] = {g: v["speedup"] for g, v in ev["timing_groups"].items()}
-        if "incumbent_speedup" in ev:
+        if partial_info is not None and "incumbent_speedup" in ev:
+            srec["incumbent_sha256"] = hashlib.sha256(partial_info["incumbent_source"].encode()).hexdigest()
             srec["incumbent_speedup"] = ev["incumbent_speedup"]
             srec["improvement_over_incumbent"] = ev["improvement_over_incumbent"]
         speedup_records.append(srec)
