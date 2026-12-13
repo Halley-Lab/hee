@@ -6,6 +6,62 @@
       "reporter": "@jweihe",
       "date": "2026-12-07T15:05:00Z",
       "reason": "Second-review audit: unattainable 10x single-thread Python speedup target over an already in-place Schur-Newton LAPACK solver on 48 dense non-Euclidean 128x144 matrices (33 ms batch; 1 kernel exp + 2 matvecs alone takes 2.3 ms)."
+    },
+    {
+      "id": "central-binomial-plus-one-square",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified exact Lean statement, Berend-Harmse (2006, Ex. 4.3) open literature status, and modular search through n = 10^7.",
+      "date": "2026-12-13T06:17:09Z"
+    },
+    {
+      "id": "exponential-quadratic-divisibility",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified exact Lean statement, Sanna (2017) zero-density literature context, prime-power exclusion proof, and search through n = 2e9.",
+      "date": "2026-12-13T06:17:10Z"
+    },
+    {
+      "id": "balanced-shuffle-square-gap",
+      "action": "shelve",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: central N = 2n, k = n specialization directly subsumes earlier open problem central-binomial-plus-one-square (#42); shelved at 5-pt cap to avoid duplicate central-binomial near-square problems in the exported benchmark.",
+      "date": "2026-12-13T06:17:10Z"
+    },
+    {
+      "id": "four-speed-adversarial-ring",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified sound 4-speed erasure coloring and propositional resolution verifier; exact optimum narrowed to 35 <= L* <= 42.",
+      "date": "2026-12-13T06:17:11Z"
+    },
+    {
+      "id": "toroidal-line-addresses",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified 80-line Z_16^2 toroidal sampling and pairwise Hamming distance >= 5 check; survived 3 challenger milestones.",
+      "date": "2026-12-13T06:17:11Z"
+    },
+    {
+      "id": "dual-bent-cyclic-flat-sequence",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified exact 10-stage integer FWHT, Parseval bentness check, and nonzero cyclic autocorrelation sidelobe <= 44 check on primal and dual.",
+      "date": "2026-12-13T06:17:12Z"
+    },
+    {
+      "id": "near-coincident-sinkhorn-divergence-v2",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified portable float64 baseline, stratified delta-16/delta-20 timing groups, and external Decimal 5e-12 relative-error oracle.",
+      "date": "2026-12-13T06:17:13Z"
+    },
+    {
+      "id": "certified-asymmetric-uot",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified portable float64 generalized Sinkhorn baseline and independent primal-dual KL gap certificate (1e-10 + 1e-11*|obj|).",
+      "date": "2026-12-13T06:17:14Z"
     }
   ]
 }
