@@ -4,8 +4,8 @@ import random
 
 FORMALIZER = "@lyjlcbhtq"
 HARNESS = "codex"
-MODEL = "gpt-6"
-REASONING_EFFORT = "unavailable"
+MODEL = "gpt-6.3-astra"
+REASONING_EFFORT = "ultra"
 MODE = "minimize"
 TARGET = 192.0
 CASES = 12

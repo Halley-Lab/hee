@@ -1,8 +1,8 @@
 ---
 proposer: "@lyjlcbhtq"
 harness: "codex"
-model: "gpt-6"
-reasoning_effort: "unavailable"
+model: "gpt-6.3-astra"
+reasoning_effort: "ultra"
 field: circuit optimization
 ---
 
