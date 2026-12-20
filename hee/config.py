@@ -27,6 +27,10 @@ DEFAULTS: Dict[str, Any] = {
     #   `speedup_step_ratio` (1.5x) merges automatically and becomes the new champion.
     # - Each record earns log2(gain) on a separate board.
     "speedup_step_ratio": 1.5,
+    # ISO-8601 timestamp from which wall-clock `MODE = "speedup"` graduated to EndlessAccelBench (`""` = active).
+    "speedup_graduated_at": "",
+    "sister_accel_url": "https://halley-lab.github.io/EndlessAccelBench/",
+    "sister_accel_repo": "https://github.com/Halley-Lab/EndlessAccelBench",
     # An original problem open this many days (tier 1) becomes a benchmark candidate (one maintainer review).
     "benchmark_days": 5,
     # New problem folders a person may add in any 7-day window (drafts included).
