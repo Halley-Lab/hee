@@ -22,7 +22,7 @@ from hee.history import parse_iso
 from hee.llm_review import render
 from hee.review import review_pull_request
 from hee.sandbox import evaluate_solution, fingerprint, load_problem, validate_problem
-from hee.site import _sinkhorn_case, build_static_site
+from hee.site import _ring_case, build_static_site
 from hee.triage import _checks_passed, _classify_pr_files, _request_manual_reviewers, verify_machine_closing
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -580,28 +580,45 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn("<p>#hashtag</p>", body)
 
     def test_featured_case_tracks_status_and_source_lineage(self) -> None:
-        first_id = "near-coincident-sinkhorn-divergence"
-        first = {"id": first_id, "status": "open", "champion_path": "solution.py", "target": None,
-                 "proposer": "@a", "solver": "@b", "solver_pairs": [["codex", "example"]]}
-        followup = {"id": first_id + "-v2", "status": "open", "baseline_path": "baseline.py", "target": None, "proposer": "@a"}
+        first_id = "two-speed-position-ring"
+        next_id = "four-speed-adversarial-ring"
+        first = {
+            "id": first_id,
+            "status": "proved",
+            "closing_path": "witness.json",
+            "proposer": "@Cbphcr",
+            "solver": "@kaikai23",
+            "solver_pairs": [["antigravity", "gemini-4-neon"]],
+        }
+        followup = {
+            "id": next_id,
+            "status": "open",
+            "stage": "benchmark",
+            "points": 10,
+            "readme_path": "README.md",
+            "proposer": "@2018cx",
+        }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            winner = (REPO_ROOT / "problems" / followup["id"] / "baseline.py").read_bytes()
-            (root / "solution.py").write_bytes(winner)
-            (root / "baseline.py").write_bytes(winner)
-            case = _sinkhorn_case(root, [first, followup])
-            self.assertIn('15.11×', case)
-            self.assertIn(f'href="#{followup["id"]}">Try the open problem', case)
-            case_champ = _sinkhorn_case(root, [first, dict(followup, best_speedup=10.331)])
-            self.assertIn("Another 10.331×", case_champ)
-            self.assertIn("Beat the round-two record", case_champ)
-            self.assertIn("Read the follow-up result", _sinkhorn_case(root, [first, dict(followup, status="solved")]))
-            self.assertEqual(_sinkhorn_case(root, [first]), "")
-            self.assertEqual(_sinkhorn_case(root, [first, dict(followup, void=True)]), "")
-            (root / "baseline.py").write_bytes(b"different")
-            self.assertEqual(_sinkhorn_case(root, [first, followup]), "")
-            (root / "solution.py").write_bytes(b"different")
-            self.assertEqual(_sinkhorn_case(root, [first, followup]), "")
+            witness = (REPO_ROOT / "problems" / first_id / "witness.json").read_bytes()
+            readme = (REPO_ROOT / "problems" / next_id / "README.md").read_bytes()
+            (root / "witness.json").write_bytes(witness)
+            (root / "README.md").write_bytes(readme)
+            case = _ring_case(root, [first, followup])
+            self.assertIn("L = 29", case)
+            self.assertIn("35 ≤ L* ≤ 42", case)
+            self.assertIn("open benchmark · 10 pts", case)
+            self.assertIn(f'href="#{next_id}">Try the open problem', case)
+            case_solved = _ring_case(root, [first, dict(followup, status="solved", payload={"L": 38})])
+            self.assertIn("L* = 38", case_solved)
+            self.assertIn("Read the follow-up result", case_solved)
+            self.assertEqual(_ring_case(root, [first]), "")
+            self.assertEqual(_ring_case(root, [first, dict(followup, void=True)]), "")
+            (root / "README.md").write_bytes(b"unrelated problem statement")
+            self.assertEqual(_ring_case(root, [first, followup]), "")
+            (root / "README.md").write_bytes(readme)
+            (root / "witness.json").write_bytes(b"different")
+            self.assertEqual(_ring_case(root, [first, followup]), "")
 
     def test_docs_pages_generated_and_synced(self) -> None:
         with tempfile.TemporaryDirectory() as out:
