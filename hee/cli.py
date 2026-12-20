@@ -107,8 +107,8 @@ FORMALIZER = "{formalizer}"
 # REASONING_EFFORT = "<actual-setting>"
 # RUN_PARAMETERS = {{"temperature": 0.2}}  # optional example
 AGENT = "human"
-MODE = "minimize"  # prefer deterministic "minimize" / "maximize"; wall-clock "speedup" requires 2-maintainer review
-TARGET = 1.0       # TODO: set strict target for "minimize" / "maximize" (OMIT TARGET on "speedup": separate speedup leaderboard, >= 250 ms batch)
+MODE = "minimize"  # deterministic "minimize" or "maximize" (wall-clock speedups live in EndlessAccelBench)
+TARGET = 1.0       # TODO: set strict deterministic target for "minimize" / "maximize"
 CASES = 6
 TIME_LIMIT_S = 15.0
 
@@ -125,7 +125,7 @@ def verify(inp, out, ref_out) -> bool:
 
 
 def score(inp, out) -> float:
-    # Required for "minimize" / "maximize"; omit for "speedup"
+    # Deterministic objective for "minimize" / "maximize"
     return sum((a - b) ** 2 for a, b in zip(inp, out)) / len(inp)
 """
 
@@ -249,7 +249,11 @@ def cmd_scores(args: argparse.Namespace) -> int:
     print(f"Points: {cfg['base_points']:g}-pt base floor, +{cfg['points_per_period']:g} per {cfg['period_hours']:g} h open")
     print(f"up to {steps[0][1]:g} on day {steps[0][0]:g}, then " + ", ".join(f"{p:g} from day {d:g}" for d, p in steps[1:]) + " (the most),")
     print(f"credited to proposer, formalizer and solver (up to {cfg['base_points_cap']:g} base-floor bonus pts per person and role);")
-    print("speedup records earn log2(gain) doublings on a separate leaderboard.")
+    grad = bool(str(cfg.get("speedup_graduated_at") or "").strip())
+    if grad:
+        print(f"historical speedup pilot records are preserved below (wall-clock acceleration -> {cfg['sister_accel_url']}).")
+    else:
+        print("speedup records earn log2(gain) doublings on a separate leaderboard.")
     print(f"solving a formalized classic problem earns the points of its level ({levels}).\n")
     _board("Proposers & formalizers", snap["proposers"], ["open", "closed", "formalized", "benchmark"], args.top)
     _board("Solvers", snap["solvers"], ["disproofs", "proofs", "solutions", "classic"], args.top)
@@ -257,8 +261,9 @@ def cmd_scores(args: argparse.Namespace) -> int:
     _board("AI models (solving & challenger)", snap["models"], ["solved", "classic", "rounds", "survived"], args.top)
     _board("Harnesses (proposing & formalizing)", snap["harness_proposers"], ["open", "closed", "formalized", "benchmark"], args.top)
     _board("Harnesses (solving & challenger)", snap["harnesses"], ["solved", "classic", "rounds", "survived"], args.top)
+    spd_prefix = "Speedup — historical pilot" if grad else "Speedup"
     for axis, rows in snap["speedup_boards"].items():
-        print(f"Speedup ({axis})")
+        print(f"{spd_prefix} ({axis})")
         for i, row in enumerate(rows[:args.top] if args.top else rows, 1):
             print(f"  {i:>3}. {row['handle']:<28} {row['doublings']:>7g} doublings"
                   f"   vs champion={row['vs_champion']:g}  records={row['records']}  tasks={row['tasks']}")

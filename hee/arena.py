@@ -421,9 +421,13 @@ def problem_speedup_state(
 
     if closures is None:
         closures = speedup_closures(repo_root, rev, now_dt)
+    grad_raw = str(load_config(repo_root).get("speedup_graduated_at") or "").strip()
+    graduated = bool(grad_raw) and now_dt >= parse_iso(grad_raw)
     return {
         "milestones": milestones,
-        "closed": self_closed or rec.id in closures,
+        "closed": self_closed or graduated or rec.id in closures,
+        "graduated": graduated,
+        "graduated_at": grad_raw if graduated else "",
         "successor": closures.get(rec.id) or None,
         "has_explicit_record": has_explicit,
         "best_speedup": milestones[-1]["effective_speedup"] if milestones else 0.0,
@@ -820,6 +824,29 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
                             closing_kind=SOLUTION_FILE,
                             speedup_successor=sp_state["successor"],
                         )
+                        if sp_state.get("graduated"):
+                            item["speedup_graduated"] = True
+                    elif sp_state.get("graduated"):
+                        end = last_end
+                        item.pop("next_target_speedup", None)
+                        item.pop("required_gain", None)
+                        item.pop("partial_closing_path", None)
+                        item.update(
+                            status="solved",
+                            closed_at=format_iso(end),
+                            closing_path=crel,
+                            closing_kind=SOLUTION_FILE,
+                            speedup_graduated=True,
+                        )
+                elif sp_state.get("graduated"):
+                    end = max(parse_iso(sp_state["graduated_at"]), opened)
+                    item.pop("next_target_speedup", None)
+                    item.pop("required_gain", None)
+                    item.update(
+                        status="solved",
+                        closed_at=format_iso(end),
+                        speedup_graduated=True,
+                    )
         elif closers:
             closer = closers[0]
             info = read_closer(rec, closer, run_lean=run_lean, run_bench=False)
@@ -877,7 +904,13 @@ def load_arena_snapshot(repo_root: Path, as_of: Optional[str] = None, run_lean: 
             if not is_speedup:
                 raw_tier = difficulty_tier(hours, steps)
                 item["tier"] = raw_tier if acc else min(1, raw_tier)
-            if hours >= bench_hours:
+            if item.get("speedup_graduated"):
+                if acc:
+                    item.update(reviewer=acc.get("reviewer", ""), accepted_on=acc.get("date", ""))
+                elif shv:
+                    item.update(reviewer=shv.get("reviewer", ""), shelved_on=shv.get("date", ""),
+                                shelve_note=shv.get("note", "") or shv.get("reason", ""))
+            elif hours >= bench_hours:
                 if acc:
                     item.update(stage="dataset" if closed else "benchmark", reviewer=acc.get("reviewer", ""),
                                 accepted_on=acc.get("date", ""))

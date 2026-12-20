@@ -45,16 +45,21 @@ from hee.formats import (
     read_closer,
     validate_record,
 )
-from hee.history import git_file_at
+from hee.history import git_file_at, parse_iso
 from hee.registry import check_attribution
 from hee.sandbox import ID_RE, search_solution
 
-NOUN = {"proved": "proof", "disproved": "disproof", "solved": "solution", "record": "speedup record"}
+NOUN = {"proved": "proof", "disproof": "disproof", "disproved": "disproof", "solved": "solution", "record": "speedup record"}
 EXEC_NOTE = "a maintainer reads the Python code before merging, since trusted workflows run it once it is on main."
 SPEEDUP_NOTE = (
     "wall-clock speedup problems are target-free King-of-the-Hill benchmarks requiring 2 maintainer approvals "
     'verifying semantic speedup headroom, clean vectorized baseline code, and why deterministic `MODE = "minimize"` '
     "cannot replace timing."
+)
+GRADUATED_SPEEDUP_ERR = (
+    'wall-clock `MODE = "speedup"` tasks have graduated from HEE to EndlessAccelBench '
+    "(https://halley-lab.github.io/EndlessAccelBench/ · https://github.com/Halley-Lab/EndlessAccelBench). "
+    'In HEE, use deterministic `MODE = "minimize"` or `"maximize"` with `score(inp, out)` and `TARGET`.'
 )
 BASELINE_SEEDS = (7, 11, 23)
 # Wall-clock budget per baseline seed. A step count is not a budget: the same `steps`
@@ -128,6 +133,8 @@ def review_pull_request(
 ) -> Dict[str, Any]:
     cfg = load_config(repo_root)
     now = now or datetime.now(timezone.utc)
+    grad_raw = str(cfg.get("speedup_graduated_at") or "").strip()
+    speedup_graduated = bool(grad_raw) and now >= parse_iso(grad_raw)
     head_sha = os.environ.get("HEAD_SHA", "").strip() or (_git_lines(repo_root, "rev-parse", "HEAD") or [""])[0]
     privileged = bool(author) and (is_maintainer(cfg, author) or author in BOTS)
     changes = [ln.split("\t", 1) for ln in _git_lines(repo_root, "diff", "--name-status", "--no-renames", f"{base}...HEAD")]
@@ -172,6 +179,14 @@ def review_pull_request(
             continue
         pid, fname = parts[1], parts[2]
         if status == "M" and fname == SOLUTION_FILE and path in base_files:
+            if speedup_graduated:
+                try:
+                    mrec = load_record(repo_root / "problems" / pid)
+                except Exception:  # noqa: BLE001
+                    mrec = None
+                if mrec is not None and mrec.opt is not None and mrec.opt.mode == "speedup":
+                    errors.append(f"problems/{pid}: {GRADUATED_SPEEDUP_ERR}")
+                    continue
             partial_info = _base_open_partial_speedup(repo_root, base, pid, base_by_id.get(pid, set()))
             if partial_info is not None:
                 open_partial_speedups[pid] = partial_info
@@ -227,6 +242,8 @@ def review_pull_request(
             if SOLUTION_FILE in added_set and pid in closed_rounds:
                 raise ValueError(f"{pid} is already closed.")
             rec = records.get(pid)
+            if speedup_graduated and rec and rec.opt and rec.opt.mode == "speedup":
+                raise ValueError(GRADUATED_SPEEDUP_ERR)
             if TASK_FILE in added_set and rec and rec.opt and rec.opt.mode == "speedup":
                 previous = rec.opt.supersedes
                 source = rec.opt.baseline_path.read_text(encoding="utf-8")

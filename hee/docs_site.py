@@ -114,6 +114,7 @@ DOC_TEMPLATE = """<!DOCTYPE html>
       <a href="../#contribute" class="hide-sm">Contribute</a>
       <a href="../contributors.html">Contributors</a>
       <a href="./" aria-current="page">Docs</a>
+      <a href="https://halley-lab.github.io/EndlessAccelBench/" class="hide-sm" target="_blank" rel="noopener">EndlessAccelBench ↗</a>
       <a href="__REPO__" class="gh" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
   </div>
@@ -135,7 +136,7 @@ DOC_TEMPLATE = """<!DOCTYPE html>
 </div>
 
 <footer class="footer">
-  <span>Humanity's Endless Exam · Documentation synced from <code>docs/__SRC__</code></span>
+  <span>Humanity's Endless Exam · <a href="https://halley-lab.github.io/">Halley-Lab</a> · Sister benchmark: <a href="https://halley-lab.github.io/EndlessAccelBench/" target="_blank" rel="noopener">EndlessAccelBench ↗</a> · synced from <code>docs/__SRC__</code></span>
   <span><a href="../">Homepage</a> · <a href="../contributors.html">Contributors</a> · <a href="../problems.json">problems.json</a> · <a href="../llms.txt">llms.txt</a> · <a href="__REPO__" target="_blank" rel="noopener">GitHub</a></span>
 </footer>
 <script>
