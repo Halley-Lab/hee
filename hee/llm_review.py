@@ -145,7 +145,7 @@ def render(results: List[Dict[str, Any]], model: Any) -> str:
 
 
 def review_files(repo_root: Path, files: List[Path], model: str = "") -> str:
-    chosen = model or load_config(repo_root)["llm_review"].get("model") or "gpt-5.5"
+    chosen = model or load_config(repo_root)["llm_review"].get("model") or "gpt-6.3-astra"
     if not llm.available(chosen):
         return f"AI review skipped: {llm.ModelSpec.parse(chosen).key_env} is not set."
     results = []

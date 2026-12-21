@@ -721,7 +721,7 @@ def triage(repo_root: Path, repo: str, number: int, ai_review: bool = False, pub
         from hee.llm_review import level_disputed, render, review_text
 
         cfg = load_config(repo_root)
-        model = cfg["llm_review"].get("model") or "gpt-5.5"
+        model = cfg["llm_review"].get("model") or "gpt-6.3-astra"
         by_pid: Dict[str, Dict[str, str]] = {}
         for f in files:
             parts = Path(f["filename"]).parts
