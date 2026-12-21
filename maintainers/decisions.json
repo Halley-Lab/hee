@@ -62,6 +62,34 @@
       "reviewer": "@jweihe",
       "note": "Second-review audit: verified portable float64 generalized Sinkhorn baseline and independent primal-dual KL gap certificate (1e-10 + 1e-11*|obj|).",
       "date": "2026-12-13T06:17:14Z"
+    },
+    {
+      "id": "blind-double-buffer-crossbar",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified 149-mask hybrid random/burst error ball, 96 buffer-swapped route frames, exact equivalence between problem.py and problem.lean, and clear distinction from toroidal-line-addresses.",
+      "date": "2026-12-21T05:15:00Z"
+    },
+    {
+      "id": "isotropic-bloch-recovery",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified exact Lean formalization of 3D unit-norm tight-frame self-avoiding path products against unrestricted 3^-k average, non-triviality beyond greedy step bounds at large k, and numerical verification across structured and random tight frames (n = 4..10).",
+      "date": "2026-12-21T05:15:01Z"
+    },
+    {
+      "id": "longest-path-vertex-supports",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified exact Lean formalization of P_{2r+1} vertex-support counts and vertex-cover equality characterization in P_{2r+2}-free graphs for r >= 2, n >= 3r; exhaustive verification over all 32,768 graphs at n = 6, r = 2 and maximal-graph checks at n = 7..9.",
+      "date": "2026-12-21T05:15:02Z"
+    },
+    {
+      "id": "matching-overlap-log-concavity",
+      "action": "accept",
+      "reviewer": "@jweihe",
+      "note": "Second-review audit: verified exact bijection between Lean completions DP and brute-force (crossing, nesting) matching counts for n = 1..5, exact index-shift equivalence to a_{n,s}(r)^2 >= a_{n,s}(r-1) a_{n,s}(r+1), open status beyond Kasraoui-Zeng (2006) symmetry, and zero violations through n = 9.",
+      "date": "2026-12-21T05:15:03Z"
     }
   ]
 }
