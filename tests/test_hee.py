@@ -1509,6 +1509,31 @@ class OptimizeTests(unittest.TestCase):
             with self.subTest(bad=bad.splitlines()[0]), self.assertRaises(ValueError):
                 lint_optimize_ast(bad, "bad.py", ("solve",))
 
+    def test_reference_note_distinguishes_missing_unscored_and_zero(self) -> None:
+        from hee.review import _reference_note
+
+        self.assertEqual(_reference_note({"baseline_ms": 2}), "")
+        self.assertIn("check target difficulty manually", _reference_note({"reference_score": None}))
+        self.assertIn("holdout mean 0.0", _reference_note({"reference_score": 0.0}))
+
+    def test_reference_note_reaches_both_cpu_review_paths(self) -> None:
+        for draft in (False, True):
+            with self.subTest(draft=draft), tempfile.TemporaryDirectory() as tmp:
+                repo = GitRepo(Path(tmp))
+                repo.write("hee.json", json.dumps({"maintainers": ["@boss"]}))
+                if draft:
+                    repo.add_problem("opt-0001", OPT_MIN_README)
+                repo.commit("base", when="2026-03-01T00:00:00Z")
+                repo.git("checkout", "-q", "-b", "proposal")
+                repo.add_problem("opt-0001", OPT_MIN_README, "task.py", OPT_MIN_TASK)
+                repo.write("problems/opt-0001/baseline.py", OPT_MIN_BASE)
+                repo.commit("formalize", when="2026-03-02T00:00:00Z")
+                verdict = review_pull_request(repo.root, base="main", author="alice",
+                                              now=parse_iso("2026-03-02T00:00:00Z"))
+                self.assertEqual(verdict["errors"], [])
+                self.assertEqual(verdict["needs"], ["review"])
+                self.assertIn("reference search: no score", " ".join(verdict["notes"]))
+
     def test_reference_gate_rejects_a_loose_target(self) -> None:
         """A weak baseline is not a hard problem: hold TARGET against a blind hill climb."""
         from hee.optimize import validate_optimize_problem
