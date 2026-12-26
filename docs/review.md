@@ -43,7 +43,11 @@ Drafts, ordinary Lean proposals and verified CPU solutions retain automatic admi
 submission or Lean restatement uses the manual route. Issue challenges and benchmark decisions go through a PR.
 Triage refreshes the admission status when CI completes or a review changes. A maintainer can also rerun
 Triage with a PR number and disable the optional AI review. An incomplete file listing blocks admission;
-split a PR that exceeds GitHub's file-list limit. Challenger saves verified record patches to the `challenger/records` branch; its run summary links to the PR form. A maintainer opens that PR for review.
+split a PR that exceeds GitHub's file-list limit. Challenger normally saves verified records to `challenger/records`. If that branch has
+unmerged changes, a different result goes to `challenger/records-<tree-id>` instead. The run summary
+links both branches. Review the older records first, then compare overlapping rounds and closing files
+against the updated main before opening or merging another PR. Identical trees reuse the same branch.
+Delete reviewed branches after merging (especially after a squash merge).
 
 ## 2. Machine-checked closing
 
