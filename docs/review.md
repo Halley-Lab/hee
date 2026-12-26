@@ -43,7 +43,7 @@ A new problem, draft or formalization must pass all checks:
 A maintainer can merge after Referee, HEE admission, and any applicable Lean verification pass.
 Drafts, ordinary Lean proposals and verified CPU solutions retain automatic admission. A classic, GPU
 submission or Lean restatement uses the manual route. Issue challenges and benchmark decisions go through a PR.
-Triage refreshes the admission status when CI completes or a review changes. A maintainer can also rerun
+Triage refreshes the admission status when CI completes, a draft pull request becomes ready for review, or a review changes. A maintainer can also rerun
 Triage with a PR number and disable the optional AI review. An incomplete file listing blocks admission;
 split a PR that exceeds GitHub's file-list limit. Challenger normally saves verified records to `challenger/records`. If that branch has
 unmerged changes, a different result goes to `challenger/records-<tree-id>` instead. The run summary
