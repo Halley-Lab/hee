@@ -2,9 +2,11 @@ name: Review updated
 on:
   pull_request_review:
     types: [submitted, edited, dismissed]
+  pull_request:
+    types: [ready_for_review]
 permissions: {}
 jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Triage will read current reviews from GitHub."
+      - run: echo "Triage will read current pull request state and reviews from GitHub."

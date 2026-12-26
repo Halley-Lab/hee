@@ -573,11 +573,23 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual((collatz.fmt, collatz.tag, collatz.meta["level"], collatz.is_draft), ("lean", "classic", "2", False))
 
     def test_docs_renders_nested_headings_and_literal_hash(self) -> None:
-        from hee.docs_site import render_markdown
+        from hee.docs_site import build_docs_site, render_markdown
 
-        _, body, _, _ = render_markdown("#### Worked proof\n\n#hashtag", "")
+        title, body, _, _ = render_markdown("# Getting Started & Contributing\n\n#### Worked proof\n\n#hashtag", "")
+        self.assertEqual(title, "Getting Started & Contributing")
+        self.assertIn("<h1>Getting Started &amp; Contributing</h1>", body)
         self.assertIn('<h4 id="worked-proof">Worked proof</h4>', body)
         self.assertIn("<p>#hashtag</p>", body)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            out = Path(tmp) / "site"
+            (root / "docs").mkdir(parents=True)
+            (root / "docs" / "contributing.md").write_text("# Getting Started & Contributing\n\nBody.\n", encoding="utf-8")
+            build_docs_site(root, out, "https://example.com/repo")
+            rendered = (out / "docs" / "index.html").read_text(encoding="utf-8")
+            self.assertIn("<title>Getting Started &amp; Contributing · HEE Docs</title>", rendered)
+            self.assertNotIn("&amp;amp;", rendered)
 
     def test_featured_case_tracks_status_and_source_lineage(self) -> None:
         first_id = "two-speed-position-ring"

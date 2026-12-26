@@ -264,7 +264,7 @@ def render_markdown(md: str, repo_url: str) -> Tuple[str, str, List[Tuple[str, s
             lvl, htext = len(hm.group(1)), hm.group(2)
             rendered = _inline(htext, repo_url)
             if lvl == 1:
-                title = re.sub(r"<[^>]+>", "", rendered)
+                title = html.unescape(re.sub(r"<[^>]+>", "", rendered))
                 out.append(f"<h1>{rendered}</h1>")
             elif lvl == 2:
                 hid = _slug(htext)
